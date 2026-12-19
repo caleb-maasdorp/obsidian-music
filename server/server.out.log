@@ -1,0 +1,257 @@
+Obsidian Music API listening on http://localhost:4000
+  Health check : http://localhost:4000/api/health
+  Jamendo      : not configured (set JAMENDO_CLIENT_ID in server/.env)
+  AI playlists : local tag/genre fallback
+Change detected in 'C:\\Users\\user\\Documents\\Default Project\\music-player\\server\\index.ts'
+Restarting 'index.ts'
+Obsidian Music API listening on http://localhost:4000
+  Health check : http://localhost:4000/api/health
+  Jamendo      : not configured (set JAMENDO_CLIENT_ID in server/.env)
+  AI playlists : local tag/genre fallback
+Change detected in 'C:\\Users\\user\\Documents\\Default Project\\music-player\\server\\index.ts'
+Restarting 'index.ts'
+Obsidian Music API listening on http://localhost:4000
+  Health check : http://localhost:4000/api/health
+  Jamendo      : not configured (set JAMENDO_CLIENT_ID in server/.env)
+  AI playlists : local tag/genre fallback
+Change detected in 'C:\\Users\\user\\Documents\\Default Project\\music-player\\server\\lib\\soundcloud.ts'
+Restarting 'index.ts'
+Obsidian Music API listening on http://localhost:4000
+  Health check : http://localhost:4000/api/health
+  Jamendo      : not configured (set JAMENDO_CLIENT_ID in server/.env)
+  AI playlists : local tag/genre fallback
+Change detected in 'C:\\Users\\user\\Documents\\Default Project\\music-player\\server\\index.ts'
+Restarting 'index.ts'
+Obsidian Music API listening on http://localhost:4000
+  Health check : http://localhost:4000/api/health
+  Jamendo      : not configured (set JAMENDO_CLIENT_ID in server/.env)
+  AI playlists : local tag/genre fallback
+Change detected in 'C:\\Users\\user\\Documents\\Default Project\\music-player\\server\\index.ts'
+Restarting 'index.ts'
+Obsidian Music API v1.1.0 listening on http://localhost:4000
+  Health check : http://localhost:4000/api/health
+  Jamendo      : built-in real catalog (no key needed)
+  SoundCloud   : public web client (no key needed, progressive + HLS stitched streams)
+  AI playlists : built-in Smart Keyword & Mood Engine (no key needed)
+  Downloads    : /api/download (ID3v2.3 tags, cover art, lyrics)
+Change detected in 'C:\\Users\\user\\Documents\\Default Project\\music-player\\server\\lib\\soundcloud.ts'
+Restarting 'index.ts'
+Obsidian Music API v1.1.0 listening on http://localhost:4000
+  Health check : http://localhost:4000/api/health
+  Jamendo      : built-in real catalog (no key needed)
+  SoundCloud   : public web client (no key needed, progressive + HLS stitched streams)
+  AI playlists : built-in Smart Keyword & Mood Engine (no key needed)
+  Downloads    : /api/download (ID3v2.3 tags, cover art, lyrics)
+Change detected in 'C:\\Users\\user\\Documents\\Default Project\\music-player\\server\\lib\\soundcloud.ts'
+Restarting 'index.ts'
+Obsidian Music API v1.1.0 listening on http://localhost:4000
+  Health check : http://localhost:4000/api/health
+  Jamendo      : built-in real catalog (no key needed)
+  SoundCloud   : public web client (no key needed, progressive + HLS stitched streams)
+  AI playlists : built-in Smart Keyword & Mood Engine (no key needed)
+  Downloads    : /api/download (ID3v2.3 tags, cover art, lyrics)
+Change detected in 'C:\\Users\\user\\Documents\\Default Project\\music-player\\server\\node_modules\\safer-buffer\\safer.js'
+Restarting 'index.ts'
+Obsidian Music API v1.1.0 listening on http://localhost:4000
+  Health check : http://localhost:4000/api/health
+  Jamendo      : built-in real catalog (no key needed)
+  SoundCloud   : public web client (no key needed, progressive + HLS stitched streams)
+  AI playlists : built-in Smart Keyword & Mood Engine (no key needed)
+  Downloads    : /api/download (ID3v2.3 tags, cover art, lyrics)
+Change detected in 'C:\\Users\\user\\Documents\\Default Project\\music-player\\server\\node_modules\\ip-address\\dist\\v6\\regular-expressions.js'
+Restarting 'index.ts'
+Obsidian Music API v1.1.0 listening on http://localhost:4000
+  Health check : http://localhost:4000/api/health
+  Jamendo      : built-in real catalog (no key needed)
+  SoundCloud   : public web client (no key needed, progressive + HLS stitched streams)
+  AI playlists : built-in Smart Keyword & Mood Engine (no key needed)
+  Downloads    : /api/download (ID3v2.3 tags, cover art, lyrics)
+Change detected in 'C:\\Users\\user\\Documents\\Default Project\\music-player\\server\\node_modules\\iconv-lite\\encodings\\dbcs-data.js'
+Restarting 'index.ts'
+Obsidian Music API v1.1.0 listening on http://localhost:4000
+  Health check : http://localhost:4000/api/health
+  Jamendo      : built-in real catalog (no key needed)
+  SoundCloud   : public web client (no key needed, progressive + HLS stitched streams)
+  AI playlists : built-in Smart Keyword & Mood Engine (no key needed)
+  Downloads    : /api/download (ID3v2.3 tags, cover art, lyrics)
+Change detected in 'C:\\Users\\user\\Documents\\Default Project\\music-player\\server\\index.ts'
+Restarting 'index.ts'
+Obsidian Music API v1.1.0 listening on http://localhost:4000
+  Health check : http://localhost:4000/api/health
+  Jamendo      : built-in real catalog (no key needed)
+  SoundCloud   : public web client (no key needed, progressive + HLS stitched streams)
+  AI playlists : built-in Smart Keyword & Mood Engine (no key needed)
+  Downloads    : /api/download (ID3v2.3 tags, cover art, lyrics)
+Change detected in 'C:\\Users\\user\\Documents\\Default Project\\music-player\\server\\index.ts'
+Restarting 'index.ts'
+Obsidian Music API v1.1.0 listening on http://localhost:4000
+  Health check : http://localhost:4000/api/health
+  Jamendo      : built-in real catalog (no key needed)
+  SoundCloud   : public web client (no key needed, progressive + HLS stitched streams)
+  AI playlists : built-in Smart Keyword & Mood Engine (no key needed)
+  Downloads    : /api/download (ID3v2.3 tags, cover art, lyrics)
+Change detected in 'C:\\Users\\user\\Documents\\Default Project\\music-player\\server\\index.ts'
+Restarting 'index.ts'
+Obsidian Music API v1.1.0 listening on http://localhost:4000
+  Health check : http://localhost:4000/api/health
+  Jamendo      : built-in real catalog (no key needed)
+  SoundCloud   : public web client (no key needed, progressive + HLS stitched streams)
+  AI playlists : built-in Smart Keyword & Mood Engine (no key needed)
+  Downloads    : /api/download (ID3v2.3 tags, cover art, lyrics)
+Change detected in 'C:\\Users\\user\\Documents\\Default Project\\music-player\\server\\index.ts'
+Restarting 'index.ts'
+Obsidian Music API v1.1.0 listening on http://localhost:4000
+  Health check : http://localhost:4000/api/health
+  Jamendo      : built-in real catalog (no key needed)
+  SoundCloud   : public web client (no key needed, progressive + HLS stitched streams)
+  AI playlists : built-in Smart Keyword & Mood Engine (no key needed)
+  Downloads    : /api/download (ID3v2.3 tags, cover art, lyrics)
+Change detected in 'C:\\Users\\user\\Documents\\Default Project\\music-player\\server\\index.ts'
+Restarting 'index.ts'
+Obsidian Music API v1.1.0 listening on http://localhost:4000
+  Health check : http://localhost:4000/api/health
+  Jamendo      : built-in real catalog (no key needed)
+  SoundCloud   : public web client (no key needed, progressive + HLS stitched streams)
+  AI playlists : built-in Smart Keyword & Mood Engine (no key needed)
+  Downloads    : /api/download (ID3v2.3 tags, cover art, lyrics)
+Change detected in 'C:\\Users\\user\\Documents\\Default Project\\music-player\\server\\lib\\ai.ts'
+Restarting 'index.ts'
+Obsidian Music API v1.1.0 listening on http://localhost:4000
+  Health check : http://localhost:4000/api/health
+  Jamendo      : built-in real catalog (no key needed)
+  SoundCloud   : public web client (no key needed, progressive + HLS stitched streams)
+  AI playlists : built-in Smart Keyword & Mood Engine (no key needed)
+  Downloads    : /api/download (ID3v2.3 tags, cover art, lyrics)
+Change detected in 'C:\\Users\\user\\Documents\\Default Project\\music-player\\server\\node_modules\\node-id3\\src\\util.js'
+Restarting 'index.ts'
+Obsidian Music API v1.1.0 listening on http://localhost:4000
+  Health check : http://localhost:4000/api/health
+  Jamendo      : built-in real catalog (no key needed)
+  SoundCloud   : public web client (no key needed, progressive + HLS stitched streams)
+  AI playlists : built-in Smart Keyword & Mood Engine (no key needed)
+  Downloads    : /api/download (ID3v2.3 tags, cover art, lyrics)
+Change detected in 'C:\\Users\\user\\Documents\\Default Project\\music-player\\server\\index.ts'
+Restarting 'index.ts'
+Obsidian Music API v1.1.0 listening on http://localhost:4000
+  Health check : http://localhost:4000/api/health
+  Jamendo      : built-in real catalog (no key needed)
+  SoundCloud   : public web client (no key needed, progressive + HLS stitched streams)
+  AI playlists : built-in Smart Keyword & Mood Engine (no key needed)
+  Downloads    : /api/download (ID3v2.3 tags, cover art, lyrics)
+Change detected in 'C:\\Users\\user\\Documents\\Default Project\\music-player\\server\\node_modules\\node-id3\\src\\util.js'
+Restarting 'index.ts'
+Obsidian Music API v1.1.0 listening on http://localhost:4000
+  Health check : http://localhost:4000/api/health
+  Jamendo      : built-in real catalog (no key needed)
+  SoundCloud   : public web client (no key needed, progressive + HLS stitched streams)
+  AI playlists : built-in Smart Keyword & Mood Engine (no key needed)
+  Downloads    : /api/download (ID3v2.3 tags, cover art, lyrics)
+Change detected in 'C:\\Users\\user\\Documents\\Default Project\\music-player\\server\\index.ts'
+Restarting 'index.ts'
+Obsidian Music API v1.1.0 listening on http://localhost:4000
+  Health check : http://localhost:4000/api/health
+  Jamendo      : built-in real catalog (no key needed)
+  SoundCloud   : public web client (no key needed, progressive + HLS stitched streams)
+  AI playlists : built-in Smart Keyword & Mood Engine (no key needed)
+  Downloads    : /api/download (ID3v2.3 tags, cover art, lyrics)
+Change detected in 'C:\\Users\\user\\Documents\\Default Project\\music-player\\server\\index.ts'
+Restarting 'index.ts'
+Failed running 'index.ts'. Waiting for file changes before restarting...
+Change detected in 'C:\\Users\\user\\Documents\\Default Project\\music-player\\server\\index.ts'
+Restarting 'index.ts'
+Obsidian Music API v1.1.0 listening on http://localhost:4000
+  Health check : http://localhost:4000/api/health
+  Jamendo      : built-in real catalog (no key needed)
+  SoundCloud   : public web client (no key needed, progressive + HLS stitched streams)
+  AI playlists : built-in Smart Keyword & Mood Engine (no key needed)
+  Downloads    : /api/download (ID3v2.3 tags, cover art, lyrics)
+Change detected in 'C:\\Users\\user\\Documents\\Default Project\\music-player\\server\\index.ts'
+Restarting 'index.ts'
+Obsidian Music API v1.1.0 listening on http://localhost:4000
+  Health check : http://localhost:4000/api/health
+  Jamendo      : built-in real catalog (no key needed)
+  SoundCloud   : public web client (no key needed, progressive + HLS stitched streams)
+  AI playlists : built-in Smart Keyword & Mood Engine (no key needed)
+  Downloads    : /api/download (ID3v2.3 tags, cover art, lyrics)
+Change detected in 'C:\\Users\\user\\Documents\\Default Project\\music-player\\server\\lib\\ai.ts'
+Restarting 'index.ts'
+Obsidian Music API v1.1.0 listening on http://localhost:4000
+  Health check : http://localhost:4000/api/health
+  Jamendo      : built-in real catalog (no key needed)
+  SoundCloud   : public web client (no key needed, progressive + HLS stitched streams)
+  AI playlists : built-in Smart Keyword & Mood Engine (no key needed)
+  Downloads    : /api/download (ID3v2.3 tags, cover art, lyrics)
+Change detected in 'C:\\Users\\user\\Documents\\Default Project\\music-player\\server\\node_modules\\node-id3\\src\\util.js'
+Restarting 'index.ts'
+Obsidian Music API v1.1.0 listening on http://localhost:4000
+  Health check : http://localhost:4000/api/health
+  Jamendo      : built-in real catalog (no key needed)
+  SoundCloud   : public web client (no key needed, progressive + HLS stitched streams)
+  AI playlists : built-in Smart Keyword & Mood Engine (no key needed)
+  Downloads    : /api/download (ID3v2.3 tags, cover art, lyrics)
+Change detected in 'C:\\Users\\user\\Documents\\Default Project\\music-player\\server\\index.ts'
+Restarting 'index.ts'
+Obsidian Music API v1.1.0 listening on http://localhost:4000
+  Health check : http://localhost:4000/api/health
+  Jamendo      : built-in real catalog (no key needed)
+  SoundCloud   : public web client (no key needed, progressive + HLS stitched streams)
+  AI playlists : built-in Smart Keyword & Mood Engine (no key needed)
+  Downloads    : /api/download (ID3v2.3 tags, cover art, lyrics)
+Change detected in 'C:\\Users\\user\\Documents\\Default Project\\music-player\\server\\index.ts'
+Restarting 'index.ts'
+Failed running 'index.ts'. Waiting for file changes before restarting...
+Change detected in 'C:\\Users\\user\\Documents\\Default Project\\music-player\\server\\index.ts'
+Restarting 'index.ts'
+Failed running 'index.ts'. Waiting for file changes before restarting...
+Change detected in 'C:\\Users\\user\\Documents\\Default Project\\music-player\\server\\index.ts'
+Restarting 'index.ts'
+Obsidian Music API v1.1.0 listening on http://localhost:4000
+  Health check: http://localhost:4000/api/health
+  Metadata:    http://localhost:4000/api/metadata/enrich
+Change detected in 'C:\\Users\\user\\Documents\\Default Project\\music-player\\server\\index.ts'
+Restarting 'index.ts'
+Obsidian Music API v1.1.0 listening on http://localhost:4000
+  Health check: http://localhost:4000/api/health
+  Metadata:    http://localhost:4000/api/metadata/enrich
+Change detected in 'C:\\Users\\user\\Documents\\Default Project\\music-player\\server\\index.ts'
+Restarting 'index.ts'
+Obsidian Music API v1.1.0 listening on http://localhost:4000
+  Health check: http://localhost:4000/api/health
+  Metadata:    http://localhost:4000/api/metadata/enrich
+Change detected in 'C:\\Users\\user\\Documents\\Default Project\\music-player\\server\\node_modules\\object-assign\\index.js'
+Restarting 'index.ts'
+Obsidian Music API v1.1.0 listening on http://localhost:4000
+  Health check: http://localhost:4000/api/health
+  Metadata:    http://localhost:4000/api/metadata/enrich
+Change detected in 'C:\\Users\\user\\Documents\\Default Project\\music-player\\server\\node_modules\\iconv-lite\\encodings\\dbcs-data.js'
+Restarting 'index.ts'
+Obsidian Music API v1.1.0 listening on http://localhost:4000
+  Health check: http://localhost:4000/api/health
+  Metadata:    http://localhost:4000/api/metadata/enrich
+Change detected in 'C:\\Users\\user\\Documents\\Default Project\\music-player\\server\\index.ts'
+Restarting 'index.ts'
+Failed running 'index.ts'. Waiting for file changes before restarting...
+Change detected in 'C:\\Users\\user\\Documents\\Default Project\\music-player\\server\\index.ts'
+Restarting 'index.ts'
+Failed running 'index.ts'. Waiting for file changes before restarting...
+Change detected in 'C:\\Users\\user\\Documents\\Default Project\\music-player\\server\\index.ts'
+Restarting 'index.ts'
+Failed running 'index.ts'. Waiting for file changes before restarting...
+Change detected in 'C:\\Users\\user\\Documents\\Default Project\\music-player\\server\\index.ts'
+Restarting 'index.ts'
+Failed running 'index.ts'. Waiting for file changes before restarting...
+Change detected in 'C:\\Users\\user\\Documents\\Default Project\\music-player\\server\\index.ts'
+Restarting 'index.ts'
+Failed running 'index.ts'. Waiting for file changes before restarting...
+Change detected in 'C:\\Users\\user\\Documents\\Default Project\\music-player\\server\\index.ts'
+Restarting 'index.ts'
+Failed running 'index.ts'. Waiting for file changes before restarting...
+Change detected in 'C:\\Users\\user\\Documents\\Default Project\\music-player\\server\\index.ts'
+Restarting 'index.ts'
+Obsidian Music API v1.1.0 listening on http://localhost:4000
+Change detected in 'C:\\Users\\user\\Documents\\Default Project\\music-player\\server\\index.ts'
+Restarting 'index.ts'
+Failed running 'index.ts'. Waiting for file changes before restarting...
+Change detected in 'C:\\Users\\user\\Documents\\Default Project\\music-player\\server\\index.ts'
+Restarting 'index.ts'
+Obsidian Music API v1.1.0 listening on http://localhost:4000

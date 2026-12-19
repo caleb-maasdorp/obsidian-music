@@ -1,0 +1,681 @@
+/**
+ * Zustand store for Obsidian Music.
+ *
+ * Persisted to IndexedDB (via idbStorage) so the library, playlists, likes,
+ * theme, EQ settings, queue and Subsonic connection survive reloads and work offline.
+ * Audio blobs live in the separate `audio` object store (see utils/idb.ts).
+ */
+
+import { create } from 'zustand';
+import { createJSONStorage, persist } from 'zustand/middleware';
+import type {
+  ApiSettings,
+  BandSettings,
+  Playlist,
+  RepeatMode,
+  SpotifyEntry,
+  SubsonicConfig,
+  ThemeId,
+  ToastMessage,
+  Track,
+  ViewId,
+} from '../types';
+import { DEFAULT_API_SETTINGS, loadApiSettings, saveApiSettings } from '../utils/apiSettings';
+import { clamp, uid } from '../utils/format';
+import { idbStorage } from '../utils/idb';
+
+export interface PlayerState {
+  currentTrack: Track | null;
+  queue: Track[];
+  queueIndex: number;
+  isPlaying: boolean;
+  currentTime: number;
+  duration: number;
+  volume: number;
+  muted: boolean;
+  tempo: number;
+  shuffle: boolean;
+  repeat: RepeatMode;
+  eqBands: BandSettings;
+  eqEnabled: boolean;
+  showFullScreen: boolean;
+  showQueue: boolean;
+  showLyrics: boolean;
+  showEqualizer: boolean;
+  /** Incremented whenever the engine must (re)load the current track from the start. */
+  playNonce: number;
+  /** Incremented whenever the engine must apply `currentTime` as a seek. */
+  seekNonce: number;
+}
+
+export interface NewPlaylistInput {
+  title: string;
+  description?: string;
+  trackIds: string[];
+  source: Playlist['source'];
+  coverArt?: string;
+  entries?: SpotifyEntry[];
+  matchedIds?: Array<string | null>;
+}
+
+export interface AppState {
+  // Library
+  library: Track[];
+  likedIds: string[];
+  playlists: Playlist[];
+  // Player
+  player: PlayerState;
+  // Settings
+  theme: ThemeId;
+  subsonic: SubsonicConfig;
+  apiSettings: ApiSettings;
+  sidebarCollapsed: boolean;
+  // UI (transient)
+  mobileSidebarOpen: boolean;
+  activeView: ViewId;
+  toast: ToastMessage | null;
+  // Library actions
+  addTracks: (tracks: Track[]) => void;
+  updateTrack: (id: string, patch: Partial<Track>) => void;
+  removeTrack: (id: string) => void;
+  toggleLike: (id: string) => void;
+  createPlaylist: (input: NewPlaylistInput) => string;
+  updatePlaylist: (id: string, patch: Partial<Playlist>) => void;
+  deletePlaylist: (id: string) => void;
+  // Playback actions
+  playTrack: (track: Track, contextQueue?: Track[]) => void;
+  playQueue: (tracks: Track[], startIndex?: number) => void;
+  playPlaylist: (playlistId: string) => void;
+  togglePlay: () => void;
+  setPlaying: (playing: boolean) => void;
+  next: (auto?: boolean) => void;
+  previous: () => void;
+  seekTo: (time: number) => void;
+  setCurrentTime: (time: number) => void;
+  setDuration: (duration: number) => void;
+  setVolume: (volume: number) => void;
+  toggleMute: () => void;
+  setTempo: (tempo: number) => void;
+  toggleShuffle: () => void;
+  setRepeat: (repeat: RepeatMode) => void;
+  cycleRepeat: () => void;
+  jumpToQueueIndex: (index: number) => void;
+  removeFromQueue: (index: number) => void;
+  // Equalizer
+  setEQBand: (band: keyof BandSettings, value: number) => void;
+  setEQEnabled: (enabled: boolean) => void;
+  resetEQ: () => void;
+  // UI + settings
+  setActiveView: (view: ViewId) => void;
+  setTheme: (theme: ThemeId) => void;
+  toggleSidebar: () => void;
+  setMobileSidebarOpen: (open: boolean) => void;
+  setSubsonic: (config: SubsonicConfig) => void;
+  setApiSettings: (settings: ApiSettings) => void;
+  setShowFullScreen: (show: boolean) => void;
+  setShowQueue: (show: boolean) => void;
+  setShowLyrics: (show: boolean) => void;
+  setShowEqualizer: (show: boolean) => void;
+  notify: (message: string, kind?: ToastMessage['kind']) => void;
+  dismissToast: () => void;
+}
+
+export const EQ_BANDS: Array<{ key: Exclude<keyof BandSettings, 'preamp'>; label: string; freq: number }> = [
+  { key: 'sixtyHz', label: '60 Hz', freq: 60 },
+  { key: 'twoThirtyHz', label: '230 Hz', freq: 230 },
+  { key: 'nineTenHz', label: '910 Hz', freq: 910 },
+  { key: 'threeSixKHz', label: '3.6 kHz', freq: 3600 },
+  { key: 'fourteenKHz', label: '14 kHz', freq: 14000 },
+];
+
+export const EQ_PRESETS: Array<{ id: string; label: string; bands: BandSettings }> = [
+  { id: 'flat', label: 'Flat', bands: { sixtyHz: 0, twoThirtyHz: 0, nineTenHz: 0, threeSixKHz: 0, fourteenKHz: 0, preamp: 0 } },
+  { id: 'bass', label: 'Bass Boost', bands: { sixtyHz: 7, twoThirtyHz: 5, nineTenHz: 1, threeSixKHz: 0, fourteenKHz: 1, preamp: -1 } },
+  { id: 'vocal', label: 'Vocal', bands: { sixtyHz: -2, twoThirtyHz: 0, nineTenHz: 4, threeSixKHz: 3, fourteenKHz: 1, preamp: 1 } },
+  { id: 'rock', label: 'Rock', bands: { sixtyHz: 4, twoThirtyHz: 2, nineTenHz: -1, threeSixKHz: 3, fourteenKHz: 4, preamp: 0 } },
+  { id: 'electronic', label: 'Electronic', bands: { sixtyHz: 6, twoThirtyHz: 3, nineTenHz: 0, threeSixKHz: 2, fourteenKHz: 5, preamp: 0 } },
+  { id: 'acoustic', label: 'Acoustic', bands: { sixtyHz: 3, twoThirtyHz: 1, nineTenHz: 2, threeSixKHz: 3, fourteenKHz: 3, preamp: 0 } },
+];
+
+export const DEFAULT_EQ: BandSettings = { ...EQ_PRESETS[0].bands };
+
+const initialPlayer: PlayerState = {
+  currentTrack: null,
+  queue: [],
+  queueIndex: -1,
+  isPlaying: false,
+  currentTime: 0,
+  duration: 0,
+  volume: 0.9,
+  muted: false,
+  tempo: 1,
+  shuffle: false,
+  repeat: 'off',
+  eqBands: { ...DEFAULT_EQ },
+  eqEnabled: false,
+  showFullScreen: false,
+  showQueue: false,
+  showLyrics: false,
+  showEqualizer: false,
+  playNonce: 0,
+  seekNonce: 0,
+};
+
+const initialSubsonic: SubsonicConfig = { url: '', username: '', password: '' };
+
+let toastCounter = 0;
+let toastTimer: ReturnType<typeof setTimeout> | null = null;
+
+type PersistedState = Pick<
+  AppState,
+  'library' | 'likedIds' | 'playlists' | 'theme' | 'subsonic' | 'apiSettings' | 'sidebarCollapsed' | 'player'
+>;
+
+export const useStore = create<AppState>()(
+  persist(
+    (set, get) => ({
+      library: [],
+      likedIds: [],
+      playlists: [],
+      player: { ...initialPlayer },
+      theme: 'obsidian',
+      subsonic: { ...initialSubsonic },
+      apiSettings: loadApiSettings(),
+      sidebarCollapsed: false,
+      mobileSidebarOpen: false,
+      activeView: 'home',
+      toast: null,
+
+      // ===== Library actions =====
+
+      addTracks: (tracks) => {
+        if (tracks.length === 0) return;
+        set((state) => {
+          const existing = new Set(state.library.map((track) => track.id));
+          const fresh = tracks.filter((track) => !existing.has(track.id));
+          if (fresh.length === 0) return state;
+          return { library: [...state.library, ...fresh] };
+        });
+      },
+
+      updateTrack: (id, patch) => {
+        set((state) => {
+          const patchIfMatch = (track: Track): Track => (track.id === id ? { ...track, ...patch } : track);
+          return {
+            library: state.library.map(patchIfMatch),
+            player: {
+              ...state.player,
+              currentTrack: state.player.currentTrack ? patchIfMatch(state.player.currentTrack) : null,
+              queue: state.player.queue.map(patchIfMatch),
+            },
+          };
+        });
+      },
+
+      removeTrack: (id) => {
+        set((state) => {
+          const wasCurrent = state.player.currentTrack?.id === id;
+          const remainingQueue = state.player.queue.filter((track) => track.id !== id);
+          let { queueIndex, currentTrack, isPlaying, currentTime, playNonce } = state.player;
+
+          if (wasCurrent) {
+            if (remainingQueue.length === 0) {
+              currentTrack = null;
+              queueIndex = -1;
+              isPlaying = false;
+            } else {
+              queueIndex = clamp(queueIndex, 0, remainingQueue.length - 1);
+              currentTrack = remainingQueue[queueIndex];
+              playNonce += 1;
+              isPlaying = true;
+            }
+            currentTime = 0;
+          } else if (currentTrack) {
+            const currentId = currentTrack.id;
+            const index = remainingQueue.findIndex((track) => track.id === currentId);
+            if (index >= 0) queueIndex = index;
+          }
+
+          return {
+            library: state.library.filter((track) => track.id !== id),
+            likedIds: state.likedIds.filter((likedId) => likedId !== id),
+            playlists: state.playlists.map((playlist) => ({
+              ...playlist,
+              trackIds: playlist.trackIds.filter((trackId) => trackId !== id),
+            })),
+            player: {
+              ...state.player,
+              queue: remainingQueue,
+              queueIndex,
+              currentTrack,
+              isPlaying,
+              currentTime,
+              playNonce,
+            },
+          };
+        });
+      },
+
+      toggleLike: (id) => {
+        set((state) => ({
+          likedIds: state.likedIds.includes(id)
+            ? state.likedIds.filter((likedId) => likedId !== id)
+            : [...state.likedIds, id],
+        }));
+      },
+
+      createPlaylist: (input) => {
+        const id = uid();
+        const now = Date.now();
+        const playlist: Playlist = {
+          id,
+          title: input.title,
+          description: input.description ?? '',
+          trackIds: input.trackIds,
+          coverArt: input.coverArt,
+          createdAt: now,
+          updatedAt: now,
+          source: input.source,
+          entries: input.entries,
+          matchedIds: input.matchedIds,
+        };
+        set((state) => ({ playlists: [playlist, ...state.playlists] }));
+        return id;
+      },
+
+      updatePlaylist: (id, patch) => {
+        set((state) => ({
+          playlists: state.playlists.map((playlist) =>
+            playlist.id === id ? { ...playlist, ...patch, updatedAt: Date.now() } : playlist,
+          ),
+        }));
+      },
+
+      deletePlaylist: (id) => {
+        set((state) => ({ playlists: state.playlists.filter((playlist) => playlist.id !== id) }));
+      },
+
+      // ===== Playback actions =====
+
+      playTrack: (track, contextQueue) => {
+        set((state) => {
+          let queue: Track[];
+          if (contextQueue && contextQueue.length > 0) {
+            queue = contextQueue.some((item) => item.id === track.id)
+              ? [...contextQueue]
+              : [...contextQueue, track];
+          } else if (state.player.queue.some((item) => item.id === track.id)) {
+            queue = [...state.player.queue];
+          } else {
+            queue = [...state.player.queue, track];
+          }
+          let index = queue.findIndex((item) => item.id === track.id);
+          if (index === -1) {
+            queue.push(track);
+            index = queue.length - 1;
+          }
+          return {
+            player: {
+              ...state.player,
+              queue,
+              queueIndex: index,
+              currentTrack: queue[index],
+              currentTime: 0,
+              duration: queue[index].duration || 0,
+              isPlaying: true,
+              playNonce: state.player.playNonce + 1,
+            },
+          };
+        });
+      },
+
+      playQueue: (tracks, startIndex = 0) => {
+        const queue = tracks.filter(Boolean);
+        if (queue.length === 0) return;
+        const index = clamp(startIndex, 0, queue.length - 1);
+        set((state) => ({
+          player: {
+            ...state.player,
+            queue,
+            queueIndex: index,
+            currentTrack: queue[index],
+            currentTime: 0,
+            duration: queue[index].duration || 0,
+            isPlaying: true,
+            playNonce: state.player.playNonce + 1,
+          },
+        }));
+      },
+
+      playPlaylist: (playlistId) => {
+        const state = get();
+        const playlist = state.playlists.find((item) => item.id === playlistId);
+        if (!playlist) return;
+        const byId = new Map(state.library.map((track) => [track.id, track] as const));
+        const tracks = playlist.trackIds
+          .map((id) => byId.get(id) ?? state.player.queue.find((track) => track.id === id))
+          .filter((track): track is Track => Boolean(track));
+        if (tracks.length === 0) {
+          state.notify('This playlist has no playable tracks yet.', 'info');
+          return;
+        }
+        state.playQueue(tracks, 0);
+      },
+
+      togglePlay: () => {
+        const { currentTrack, isPlaying, queue } = get().player;
+        if (!currentTrack) {
+          if (queue.length > 0) get().jumpToQueueIndex(clamp(get().player.queueIndex, 0, queue.length - 1));
+          return;
+        }
+        set((state) => ({ player: { ...state.player, isPlaying: !isPlaying } }));
+      },
+
+      setPlaying: (playing) => {
+        if (get().player.isPlaying === playing) return;
+        set((state) => ({ player: { ...state.player, isPlaying: playing } }));
+      },
+
+      next: (auto = false) => {
+        const { queue, queueIndex, repeat, shuffle } = get().player;
+        if (queue.length === 0) return;
+
+        if (auto && repeat === 'one') {
+          set((state) => ({
+            player: {
+              ...state.player,
+              currentTime: 0,
+              isPlaying: true,
+              playNonce: state.player.playNonce + 1,
+            },
+          }));
+          return;
+        }
+
+        let nextIndex: number;
+        if (shuffle && queue.length > 1) {
+          do {
+            nextIndex = Math.floor(Math.random() * queue.length);
+          } while (nextIndex === queueIndex);
+        } else {
+          nextIndex = queueIndex + 1;
+          if (nextIndex >= queue.length) {
+            if (auto && repeat === 'off') {
+              set((state) => ({ player: { ...state.player, isPlaying: false, currentTime: 0 } }));
+              return;
+            }
+            nextIndex = 0;
+          }
+        }
+
+        const track = queue[nextIndex];
+        set((state) => ({
+          player: {
+            ...state.player,
+            queueIndex: nextIndex,
+            currentTrack: track,
+            currentTime: 0,
+            duration: track.duration || 0,
+            isPlaying: true,
+            playNonce: state.player.playNonce + 1,
+          },
+        }));
+      },
+
+      previous: () => {
+        const { currentTime, queue, queueIndex, shuffle, repeat } = get().player;
+        if (queue.length === 0) return;
+
+        if (currentTime > 3) {
+          get().seekTo(0);
+          return;
+        }
+
+        let prevIndex: number;
+        if (shuffle && queue.length > 1) {
+          do {
+            prevIndex = Math.floor(Math.random() * queue.length);
+          } while (prevIndex === queueIndex);
+        } else {
+          prevIndex = queueIndex - 1;
+          if (prevIndex < 0) prevIndex = repeat === 'all' ? queue.length - 1 : 0;
+        }
+
+        const track = queue[prevIndex];
+        set((state) => ({
+          player: {
+            ...state.player,
+            queueIndex: prevIndex,
+            currentTrack: track,
+            currentTime: 0,
+            duration: track.duration || 0,
+            isPlaying: true,
+            playNonce: state.player.playNonce + 1,
+          },
+        }));
+      },
+
+      seekTo: (time) => {
+        set((state) => {
+          const max = state.player.duration > 0 ? state.player.duration : Math.max(0, time);
+          return {
+            player: {
+              ...state.player,
+              currentTime: clamp(time, 0, max),
+              seekNonce: state.player.seekNonce + 1,
+            },
+          };
+        });
+      },
+
+      setCurrentTime: (time) => {
+        set((state) => ({ player: { ...state.player, currentTime: time } }));
+      },
+
+      setDuration: (duration) => {
+        if (!Number.isFinite(duration) || duration <= 0) return;
+        if (Math.abs(duration - get().player.duration) < 0.5) return;
+        set((state) => ({ player: { ...state.player, duration } }));
+      },
+
+      setVolume: (volume) => {
+        set((state) => ({ player: { ...state.player, volume: clamp(volume, 0, 1), muted: false } }));
+      },
+
+      toggleMute: () => {
+        set((state) => ({ player: { ...state.player, muted: !state.player.muted } }));
+      },
+
+      setTempo: (tempo) => {
+        set((state) => ({ player: { ...state.player, tempo: clamp(tempo, 0.75, 1.5) } }));
+      },
+
+      toggleShuffle: () => {
+        set((state) => ({ player: { ...state.player, shuffle: !state.player.shuffle } }));
+      },
+
+      setRepeat: (repeat) => {
+        set((state) => ({ player: { ...state.player, repeat } }));
+      },
+
+      cycleRepeat: () => {
+        const order: RepeatMode[] = ['off', 'all', 'one'];
+        const current = get().player.repeat;
+        const next = order[(order.indexOf(current) + 1) % order.length];
+        set((state) => ({ player: { ...state.player, repeat: next } }));
+      },
+
+      jumpToQueueIndex: (index) => {
+        const { queue } = get().player;
+        if (index < 0 || index >= queue.length) return;
+        const track = queue[index];
+        set((state) => ({
+          player: {
+            ...state.player,
+            queueIndex: index,
+            currentTrack: track,
+            currentTime: 0,
+            duration: track.duration || 0,
+            isPlaying: true,
+            playNonce: state.player.playNonce + 1,
+          },
+        }));
+      },
+
+      removeFromQueue: (index) => {
+        set((state) => {
+          const { queue, queueIndex, currentTrack } = state.player;
+          if (index < 0 || index >= queue.length) return state;
+          if (index === queueIndex) return state; // currently playing row is protected
+          if (currentTrack && queue[index].id === currentTrack.id) return state;
+          const nextQueue = queue.filter((_, itemIndex) => itemIndex !== index);
+          const nextIndex = index < queueIndex ? queueIndex - 1 : queueIndex;
+          return { player: { ...state.player, queue: nextQueue, queueIndex: nextIndex } };
+        });
+      },
+
+      // ===== Equalizer =====
+
+      setEQBand: (band, value) => {
+        set((state) => ({
+          player: {
+            ...state.player,
+            eqBands: { ...state.player.eqBands, [band]: clamp(value, -10, 10) },
+          },
+        }));
+      },
+
+      setEQEnabled: (enabled) => {
+        set((state) => ({ player: { ...state.player, eqEnabled: enabled } }));
+      },
+
+      resetEQ: () => {
+        set((state) => ({ player: { ...state.player, eqBands: { ...DEFAULT_EQ } } }));
+      },
+
+      // ===== UI + settings =====
+
+      setActiveView: (view) => {
+        set({ activeView: view, mobileSidebarOpen: false });
+      },
+
+      setTheme: (theme) => {
+        set({ theme });
+      },
+
+      toggleSidebar: () => {
+        set((state) => ({ sidebarCollapsed: !state.sidebarCollapsed }));
+      },
+
+      setMobileSidebarOpen: (open) => {
+        set({ mobileSidebarOpen: open });
+      },
+
+      setSubsonic: (config) => {
+        set({ subsonic: config });
+      },
+
+      setApiSettings: (settings) => {
+        saveApiSettings(settings);
+        set({ apiSettings: settings });
+      },
+
+      setShowFullScreen: (show) => {
+        set((state) => ({ player: { ...state.player, showFullScreen: show } }));
+      },
+
+      setShowQueue: (show) => {
+        set((state) => ({
+          player: { ...state.player, showQueue: show, showLyrics: show ? false : state.player.showLyrics },
+        }));
+      },
+
+      setShowLyrics: (show) => {
+        set((state) => ({
+          player: { ...state.player, showLyrics: show, showQueue: show ? false : state.player.showQueue },
+        }));
+      },
+
+      setShowEqualizer: (show) => {
+        set((state) => ({ player: { ...state.player, showEqualizer: show } }));
+      },
+
+      notify: (message, kind = 'info') => {
+        toastCounter += 1;
+        const id = toastCounter;
+        if (toastTimer) clearTimeout(toastTimer);
+        set({ toast: { id, message, kind } });
+        toastTimer = setTimeout(
+          () => {
+            if (get().toast?.id === id) set({ toast: null });
+          },
+          kind === 'error' ? 5500 : 3400,
+        );
+      },
+
+      dismissToast: () => {
+        if (toastTimer) clearTimeout(toastTimer);
+        set({ toast: null });
+      },
+    }),
+    {
+      name: 'obsidian-music-v1',
+      version: 1,
+      storage: createJSONStorage(() => idbStorage),
+      partialize: (state): PersistedState => ({
+        library: state.library,
+        likedIds: state.likedIds,
+        playlists: state.playlists,
+        theme: state.theme,
+        subsonic: state.subsonic,
+        apiSettings: state.apiSettings,
+        sidebarCollapsed: state.sidebarCollapsed,
+        player: {
+          ...state.player,
+          // Never restore transient playback/overlay state.
+          isPlaying: false,
+          currentTime: 0,
+          showFullScreen: false,
+          showQueue: false,
+          showLyrics: false,
+          showEqualizer: false,
+        },
+      }),
+      merge: (persistedState, currentState) => {
+        const saved = (persistedState ?? {}) as Partial<PersistedState>;
+        const savedPlayer = saved.player;
+        return {
+          ...currentState,
+          library: Array.isArray(saved.library) ? saved.library : currentState.library,
+          likedIds: Array.isArray(saved.likedIds) ? saved.likedIds : currentState.likedIds,
+          playlists: Array.isArray(saved.playlists) ? saved.playlists : currentState.playlists,
+          theme: saved.theme ?? currentState.theme,
+          sidebarCollapsed: saved.sidebarCollapsed ?? currentState.sidebarCollapsed,
+          subsonic: { ...initialSubsonic, ...(saved.subsonic ?? {}) },
+          apiSettings: {
+            ...DEFAULT_API_SETTINGS,
+            ...loadApiSettings(),
+            ...(saved.apiSettings ?? {}),
+          },
+          player: {
+            ...currentState.player,
+            ...(savedPlayer ?? {}),
+            isPlaying: false,
+            currentTime: 0,
+            showFullScreen: false,
+            showQueue: false,
+            showLyrics: false,
+            showEqualizer: false,
+            eqBands: { ...DEFAULT_EQ, ...(savedPlayer?.eqBands ?? {}) },
+            eqEnabled: Boolean(savedPlayer?.eqEnabled),
+            queue: Array.isArray(savedPlayer?.queue) ? savedPlayer.queue : [],
+            queueIndex: typeof savedPlayer?.queueIndex === 'number' ? savedPlayer.queueIndex : -1,
+            currentTrack: savedPlayer?.currentTrack ?? null,
+            playNonce: 0,
+            seekNonce: 0,
+          },
+        };
+      },
+    },
+  ),
+);
