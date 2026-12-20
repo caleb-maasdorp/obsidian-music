@@ -45,8 +45,8 @@ import {
   scoreTrackMatch,
   type CommunityPlaylist,
 } from './lib/audiomack.ts';
-import { fetchYouTubePlaylist, searchYouTube } from './lib/youtube.ts';
-import { resolveProgressiveMp4, type VideoFormat } from './lib/youtube-stream.ts';
+import { fetchYouTubePlaylist, searchYouTube, youtubeAudioStreamUrl } from './lib/youtube.ts';
+import { resolveProgressiveMp4, resolveAudioStream, type VideoFormat, type YtAudioStream } from './lib/youtube-stream.ts';
 import {
   findBestItunesTrack,
   recommendationsForSeeds,
@@ -67,6 +67,7 @@ import {
   prepareTaggedDownload,
   fetchRemoteAudio,
   contentDispositionAttachment,
+  type AudioPayload,
 } from './lib/download.ts';
 import {
   buildAiPlaylist,
@@ -961,6 +962,47 @@ app.get('/api/stream/resolve', async (req: Request, res: Response) => {
   const artist = queryString(req.query.artist);
   const title = queryString(req.query.title);
   const album = queryString(req.query.album);
+
+  // Fast path: known source + id → build the playable stream URL directly.
+  const source = queryString(req.query.source).toLowerCase();
+  const rawSourceId = queryString(req.query.id);
+  if ((source === 'youtube' || source === 'soundcloud' || source === 'audiomack') && rawSourceId) {
+    const id = source === 'youtube'
+      ? (rawSourceId.replace(/^youtube:/, '').match(/^[A-Za-z0-9_-]{6,15}$/) ?? [])[0]
+      : rawSourceId.replace(new RegExp(`^${source}:`, 'g'), '').replace(/[^0-9]/g, '');
+    if (id) {
+      const streamUrl = source === 'youtube' ? youtubeAudioStreamUrl(id) : `/api/${source}/stream?id=${id}`;
+      res.json({
+        matched: true,
+        score: 10,
+        query: `${title} ${artist}`.trim(),
+        source,
+        track: {
+          id: `${source}:${id}`,
+          title: title || 'Untitled',
+          artist: artist || 'Unknown Artist',
+          album: source === 'audiomack' ? 'Audiomack' : source === 'youtube' ? 'YouTube' : 'SoundCloud Underground',
+          duration: 0,
+          coverArt: source === 'youtube' ? `https://i.ytimg.com/vi/${id}/hqdefault.jpg` : '',
+          audioUrl: streamUrl,
+          streamUrl,
+          source: source as ClientTrack['source'],
+          sourceId: id,
+          shareUrl:
+            source === 'youtube'
+              ? `https://www.youtube.com/watch?v=${id}`
+              : source === 'soundcloud'
+                ? `https://soundcloud.com/${artist || 'track'}`
+                : `https://audiomack.com/song/${id}`,
+          addedAt: Date.now(),
+        } satisfies ClientTrack,
+      });
+      return;
+    }
+    res.status(400).json({ error: `Provide a valid ${source} id` });
+    return;
+  }
+
   if (!artist || !title) {
     res.status(400).json({ error: 'Both artist and title are required' });
     return;
@@ -1108,6 +1150,77 @@ app.get('/api/youtube/video-stream', async (req: Request, res: Response) => {
   }
 });
 
+/**
+ * Proxies a YouTube audio-only stream (m4a preferred, webm fallback) for
+ * the <audio> element. Forwards Range requests (206 / Content-Range) so
+ * the client can seek, mirroring /api/youtube/video-stream.
+ */
+app.get('/api/youtube/audio-stream', async (req: Request, res: Response) => {
+  const videoId = queryString(req.query.videoId);
+  if (!videoId || !/^[A-Za-z0-9_-]{6,15}$/.test(videoId)) {
+    res.status(400).json({ error: 'Provide a valid videoId' });
+    return;
+  }
+  let format: YtAudioStream;
+  try {
+    format = await resolveAudioStream(videoId);
+  } catch (error) {
+    console.error('[youtube] audio stream lookup failed:', error);
+    res.status(404).json({
+      error: 'No audio stream is available for this YouTube video',
+      fallback: { kind: 'iframe', videoId },
+    });
+    return;
+  }
+  const range = req.headers.range;
+  const controller = new AbortController();
+  req.on('close', () => controller.abort());
+  try {
+    const upstream = await fetch(format.url, {
+      redirect: 'follow',
+      signal: controller.signal,
+      headers: {
+        'user-agent': USER_AGENT,
+        ...(range ? { range } : {}),
+      },
+    });
+    if (!upstream.ok && upstream.status !== 206) {
+      res.status(upstream.status === 416 ? 416 : 502).json({
+        error: `Upstream audio stream request failed (HTTP ${upstream.status})`,
+        fallback: { kind: 'iframe', videoId },
+      });
+      return;
+    }
+    if (!upstream.body) throw new Error('Upstream audio stream returned an empty body');
+    const isPartial = upstream.status === 206;
+    res.status(isPartial ? 206 : 200);
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.setHeader('Content-Type', format.contentType);
+    res.setHeader('Accept-Ranges', 'bytes');
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('X-Audio-Itag', String(format.format.itag));
+    const contentLength = upstream.headers.get('content-length');
+    if (contentLength) res.setHeader('Content-Length', contentLength);
+    if (isPartial) {
+      const contentRange = upstream.headers.get('content-range');
+      if (contentRange) res.setHeader('Content-Range', contentRange);
+    }
+    const body = Readable.fromWeb(upstream.body as unknown as import('node:stream/web').ReadableStream);
+    body.pipe(res);
+    req.on('close', () => body.destroy());
+  } catch (error) {
+    if (!res.headersSent) {
+      console.error('[youtube] audio stream proxy failed:', error);
+      res.status(502).json({
+        error: errorMessage(error) || 'Could not stream the audio',
+        fallback: { kind: 'iframe', videoId },
+      });
+    } else {
+      res.destroy();
+    }
+  }
+});
+
 // ===== Taste DNA sync (SoundCloud public profile) =====
 
 app.get('/api/taste/soundcloud', async (req: Request, res: Response) => {
@@ -1168,55 +1281,141 @@ app.get('/api/taste/soundcloud', async (req: Request, res: Response) => {
 });
 
 // ===== Tagged downloads (ID3v2.3 + cover + lyrics) =====
+//
+// Metadata tiers, first applicable value wins for each field:
+//   1. Client-provided metadata (query params or JSON body).
+//   2. Source catalog: SoundCloud / Audiomack track metadata, and the
+//      Apple iTunes Search API when artist + title are known (upgrades
+//      album, year, genre, track number and the 1000x1000 cover art).
+//   3. lrclib.net lyrics when the client did not supply any.
+// ID3v2.3 frames (TIT2, TPE1, TPE2, TALB, TYER, TCON, TRCK, USLT, APIC)
+// are embedded for MP3 payloads; m4a/webm (e.g. YouTube audio) are served
+// untagged - MP4 boxes carry ilst metadata, not ID3.
 
-app.get('/api/download', async (req: Request, res: Response) => {
-  const title = queryString(req.query.title);
-  const artist = queryString(req.query.artist);
-  const album = queryString(req.query.album);
-  const genre = queryString(req.query.genre);
-  const year = queryString(req.query.year);
-  const trackNumber = queryString(req.query.trackNumber);
-  const coverUrl = queryString(req.query.cover);
-  const lyrics = queryString(req.query.lyrics);
-  const source = queryString(req.query.source).toLowerCase();
-  const id = queryString(req.query.id);
-  const rawUrl = queryString(req.query.url);
+/** Reads download metadata from query params (GET) or the JSON body (POST). */
+function readDownloadParams(req: Request): Record<string, string> {
+  const body = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<string, unknown>;
+  const fromQuery = (key: string): string => {
+    const value = req.query[key];
+    if (Array.isArray(value)) return String(value[0] ?? '').trim();
+    return value ? String(value).trim() : '';
+  };
+  const fromBody = (key: string): string => {
+    const value = body[key];
+    return value === undefined || value === null ? '' : String(value).trim();
+  };
+  return {
+    source: (fromQuery('source') || fromBody('source')).toLowerCase(),
+    id: fromQuery('id') || fromBody('id') || fromBody('trackId'),
+    url: fromQuery('url') || fromBody('url') || fromBody('streamUrl'),
+    title: fromQuery('title') || fromBody('title'),
+    artist: fromQuery('artist') || fromBody('artist'),
+    album: fromQuery('album') || fromBody('album'),
+    genre: fromQuery('genre') || fromBody('genre'),
+    year: fromQuery('year') || fromBody('year'),
+    trackNumber: fromQuery('trackNumber') || fromBody('trackNumber'),
+    cover: fromQuery('cover') || fromBody('cover') || fromBody('coverUrl'),
+    lyrics: fromQuery('lyrics') || fromBody('lyrics') || fromBody('customLyrics'),
+  };
+}
+
+/** Tier 3: fetches plain or synced lyrics from lrclib.net (best effort). */
+async function fetchLrclibLyrics(title: string, artist: string): Promise<string> {
+  const params = new URLSearchParams({ track_name: title, artist_name: artist });
+  const response = await fetch(`https://lrclib.net/api/search?${params.toString()}`, {
+    headers: { 'User-Agent': USER_AGENT, Accept: 'application/json' },
+    signal: AbortSignal.timeout(12000),
+  });
+  if (!response.ok) return '';
+  const raw = (await response.json()) as unknown;
+  const rows = Array.isArray(raw) ? raw : [];
+  for (const item of rows) {
+    const record = (item && typeof item === 'object' ? item : {}) as Record<string, unknown>;
+    const synced = String(record.syncedLyrics ?? '').trim();
+    if (synced) return synced;
+    const plain = String(record.plainLyrics ?? '').trim();
+    if (plain) return plain;
+  }
+  return '';
+}
+
+async function handleDownload(req: Request, res: Response): Promise<void> {
+  const params = readDownloadParams(req);
+  const { source, id, url } = params;
+  let title = params.title;
+  let artist = params.artist;
+  let album = params.album;
+  let genre = params.genre;
+  let year = params.year;
+  let trackNumber = params.trackNumber;
+  let coverUrl = params.cover;
+  let lyrics = params.lyrics;
 
   try {
-    let audio: { buffer: Buffer; mime: string; ext: string; isMp3: boolean };
-    let fallbackTitle = title;
-    let fallbackArtist = artist;
+    let audio: AudioPayload;
 
     if (source === 'soundcloud' && id) {
       const fetched = await fetchSoundCloudAudio(id, soundCloudOverride(req));
-      audio = {
-        buffer: fetched.buffer,
-        mime: fetched.mime,
-        ext: fetched.ext,
-        isMp3: fetched.ext === 'mp3',
-      };
-      if (!fallbackTitle) fallbackTitle = fetched.title;
-      if (!fallbackArtist) fallbackArtist = fetched.artist;
+      audio = { buffer: fetched.buffer, mime: fetched.mime, ext: fetched.ext, isMp3: fetched.ext === 'mp3' };
+      if (!title) title = fetched.title;
+      if (!artist) artist = fetched.artist;
+      try {
+        // Tier 2: full SoundCloud catalog metadata (genre from tags, upgraded artwork).
+        const stream = await resolveSoundCloudStream(id, soundCloudOverride(req));
+        if (!title) title = stream.title;
+        if (!artist) artist = stream.artist;
+        if (!album) album = stream.album || 'SoundCloud Singles';
+        if (!genre && stream.genre) genre = stream.genre;
+        if (!coverUrl && stream.coverArt) coverUrl = upgradeArtwork(stream.coverArt);
+      } catch {
+        // Catalog metadata is best-effort; the audio download already succeeded.
+      }
     } else if (source === 'audiomack' && id) {
       audio = await fetchAudiomackAudio(id);
-    } else if (rawUrl) {
-      const target = rawUrl.startsWith('/api/')
-        ? `http://127.0.0.1:${PORT}${rawUrl}`
-        : rawUrl;
+      if (!album) album = 'Audiomack';
+    } else if (source === 'youtube' && id) {
+      // Internal fetch of our own audio-stream proxy (m4a preferred, webm fallback).
+      const streamRes = await fetch(
+        `http://127.0.0.1:${PORT}/api/youtube/audio-stream?videoId=${encodeURIComponent(id)}`,
+        { headers: { 'User-Agent': USER_AGENT }, signal: AbortSignal.timeout(120000) },
+      );
+      if (!streamRes.ok || !streamRes.body) {
+        throw new Error(`YouTube audio stream responded with HTTP ${streamRes.status}`);
+      }
+      const buffer = Buffer.from(await streamRes.arrayBuffer());
+      if (buffer.length < 512) throw new Error('YouTube audio stream was empty');
+      const headerMime = (streamRes.headers.get('content-type') || '').split(';')[0]?.trim() ?? '';
+      const isWebm = headerMime.includes('webm');
+      audio = { buffer, mime: headerMime || 'audio/mp4', ext: isWebm ? 'webm' : 'm4a', isMp3: false };
+      if (!album) album = 'YouTube';
+    } else if (url) {
+      const target = url.startsWith('/api/') ? `http://127.0.0.1:${PORT}${url}` : url;
       audio = await fetchRemoteAudio(target);
-    } else if (id) {
-      const fetched = await fetchSoundCloudAudio(id, soundCloudOverride(req));
-      audio = { buffer: fetched.buffer, mime: fetched.mime, ext: fetched.ext, isMp3: fetched.ext === 'mp3' };
-      if (!fallbackTitle) fallbackTitle = fetched.title;
-      if (!fallbackArtist) fallbackArtist = fetched.artist;
     } else {
-      res.status(400).json({ error: 'Provide source=soundcloud&id=, source=audiomack&id= or url=' });
+      res.status(400).json({ error: 'Provide source=soundcloud|audiomack|youtube&id= or url=' });
       return;
     }
 
+    // Tier 1: Apple iTunes Search API upgrades missing fields (incl. 1000x1000 cover).
+    if (title && artist) {
+      const itunes = await withTimeout(findBestItunesTrack(artist, title, album).catch(() => null), 9000, null);
+      if (itunes) {
+        if (!album && itunes.album?.trim()) album = itunes.album.trim();
+        if (!year && itunes.year) year = String(itunes.year);
+        if (!genre && itunes.genre?.trim()) genre = itunes.genre.trim();
+        if (!trackNumber && itunes.trackNumber) trackNumber = String(itunes.trackNumber);
+        if (!coverUrl && itunes.artworkFull?.trim()) coverUrl = itunes.artworkFull.trim();
+      }
+    }
+
+    // Tier 3: lrclib.net lyrics when the client did not supply any.
+    if (!lyrics && title && artist) {
+      lyrics = await fetchLrclibLyrics(title, artist).catch(() => '');
+    }
+
     const prepared = await prepareTaggedDownload(audio, {
-      title: fallbackTitle || 'Untitled',
-      artist: fallbackArtist || 'Unknown Artist',
+      title: title || 'Untitled',
+      artist: artist || 'Unknown Artist',
       album: album || 'Unknown Album',
       genre,
       year,
@@ -1240,7 +1439,10 @@ app.get('/api/download', async (req: Request, res: Response) => {
     if (!res.headersSent) res.status(502).json({ error: errorMessage(error) || 'Download failed' });
     else res.end();
   }
-});
+}
+
+app.get('/api/download', handleDownload);
+app.post('/api/download', handleDownload);
 
 // ===== Spotify export matching (iTunes metadata + SoundCloud / Audiomack / YouTube) =====
 
@@ -1273,8 +1475,9 @@ app.get('/api/spotify/match', async (req: Request, res: Response) => {
           { title: track.title, artist: track.artist, duration: track.duration || undefined },
         );
         score += bonus;
-        // YouTube results are metadata-only (no direct audio stream); prefer playable catalogs.
-        if (track.source === 'youtube') score -= 0.75;
+        // YouTube results carry a playable audio-stream URL, so they no longer
+        // need a penalty - only a small bias toward catalog sources remains.
+        if (track.source === 'youtube') score -= 0.15;
         candidates.push({ track, score });
       }
     };
@@ -1561,6 +1764,14 @@ const server = app.listen(PORT, HOST, () => {
   console.log(`  Downloads   : /api/download (tagged ID3v2.3)`);
   console.log(`  Lyrics      : /api/lrclib/search`);
   console.log(`  AI Playlist : /api/ai/playlist (POST)`);
+});
+
+process.on('unhandledRejection', (reason, promise) => {
+  console.error('[server] Unhandled rejection at:', promise, 'reason:', reason);
+});
+
+process.on('uncaughtException', (error) => {
+  console.error('[server] Uncaught exception:', error);
 });
 
 server.on('error', (error: NodeJS.ErrnoException) => {

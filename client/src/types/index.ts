@@ -70,6 +70,8 @@ export interface Track {
   coverArt: string;
   /** Remote stream URL (SoundCloud / Audiomack stream endpoint or other remote source). */
   audioUrl?: string;
+  /** Playable stream URL (mirrors audioUrl for API proxy paths). */
+  streamUrl?: string;
   /** Original filename for local files. */
   fileName?: string;
   mimeType?: string;

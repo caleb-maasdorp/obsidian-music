@@ -124,6 +124,8 @@ export interface ClientTrack {
   duration: number;
   coverArt: string;
   audioUrl: string;
+  /** Playable stream path (used by the YouTube audio-stream proxy). */
+  streamUrl?: string;
   source: 'soundcloud' | 'audiomack' | 'youtube' | 'internet-archive' | 'subsonic' | 'navidrome' | 'local-device';
   sourceId?: string;
   genre?: string;

@@ -77,7 +77,9 @@ function normalizeRemoteTrack(raw: RemoteAiTrack, index: number): Track | null {
       ? `/api/soundcloud/stream?id=${encodeURIComponent(sourceId)}`
       : source === 'audiomack'
         ? `/api/audiomack/stream?id=${encodeURIComponent(sourceId)}`
-        : undefined;
+        : source === 'youtube'
+          ? `/api/youtube/audio-stream?videoId=${encodeURIComponent(sourceId)}`
+          : undefined;
   const audioUrl = raw.audioUrl || fallbackAudioUrl;
   if (!audioUrl && source !== 'youtube') return null;
   return {

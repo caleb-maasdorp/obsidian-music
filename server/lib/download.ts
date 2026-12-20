@@ -112,6 +112,31 @@ interface CoverPayload {
   mime: string;
 }
 
+/**
+ * Removes an existing (valid or broken) ID3v2 header so node-id3 starts
+ * from clean audio. A header that claims a size past the end of the file
+ * is repaired by locating the first plausible MP3 frame sync; if none is
+ * found the buffer is returned unchanged and node-id3's own tag removal
+ * gets another chance.
+ */
+export function stripId3Header(buffer: Buffer): Buffer {
+  if (buffer.length < 14 || buffer.toString('latin1', 0, 3) !== 'ID3') return buffer;
+  // Synchsafe 14-bit size in bytes 6..9.
+  const size =
+    ((buffer[6] & 0x7f) << 21) | ((buffer[7] & 0x7f) << 14) | ((buffer[8] & 0x7f) << 7) | (buffer[9] & 0x7f);
+  const end = 10 + size;
+  if (end > 0 && end < buffer.length) return Buffer.from(buffer.subarray(end));
+  if (end === 10) return Buffer.from(buffer.subarray(10));
+  // Broken size field: hunt for the first MP3 frame sync after the header.
+  const scanLimit = Math.min(buffer.length, 10 + 65536);
+  for (let i = 10; i + 1 < scanLimit; i += 1) {
+    if (buffer[i] === 0xff && (buffer[i + 1] & 0xe0) === 0xe0) {
+      return Buffer.from(buffer.subarray(i));
+    }
+  }
+  return buffer;
+}
+
 async function fetchCover(coverUrl: string | undefined): Promise<CoverPayload | null> {
   if (!coverUrl) return null;
   const trimmed = coverUrl.trim();
@@ -185,10 +210,13 @@ export async function prepareTaggedDownload(audio: AudioPayload, meta: DownloadM
   let lyricsEmbedded = false;
 
   try {
+    buffer = stripId3Header(buffer);
     const tags: Id3Tags = {
       title,
       artist,
       album,
+      // TPE2 (album artist): the album name when meaningful, else the performer.
+      performerInfo: album !== 'Unknown Album' && album !== artist ? album : artist,
     };
     if (meta.genre?.trim()) tags.genre = meta.genre.trim().slice(0, 120);
     if (meta.year && /^\d{4}$/.test(meta.year.trim())) tags.year = meta.year.trim();

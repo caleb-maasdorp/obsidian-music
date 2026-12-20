@@ -274,13 +274,13 @@ export function SearchView() {
   };
 
   const handlePlay = (track: Track, queue: Track[]) => {
-    if (track.source === 'youtube' || !track.audioUrl) {
+    if (!track.audioUrl && track.source !== 'youtube') {
       if (track.shareUrl) window.open(track.shareUrl, '_blank', 'noopener');
-      else notify('This YouTube result has no audio stream; open it on YouTube.', 'info');
+      else notify('This track has no audio stream.', 'info');
       return;
     }
     addTracks([track]);
-    playTrack(track, queue.filter((item) => item.source !== 'youtube' && item.audioUrl));
+    playTrack(track, queue.filter((item) => item.audioUrl || item.source === 'youtube'));
   };
 
   const loadPlaylistTracks = async (playlist: CommunityPlaylist): Promise<Track[]> => {

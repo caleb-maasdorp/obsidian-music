@@ -60,7 +60,7 @@ function toTrack(raw: RawServerTrack, fallbackSource: 'soundcloud' | 'audiomack'
   const rawId = raw.id && raw.id.includes(':') ? raw.id : `${source}:${sourceId || index}`;
   const audioUrl =
     source === 'youtube'
-      ? ''
+      ? raw.audioUrl || `/api/youtube/audio-stream?videoId=${sourceId}`
       : raw.audioUrl || (source === 'audiomack' ? `/api/audiomack/stream?id=${sourceId}` : `/api/soundcloud/stream?id=${sourceId}`);
   return {
     id: rawId,

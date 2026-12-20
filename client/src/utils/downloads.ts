@@ -227,6 +227,11 @@ export function buildServerDownloadUrl(track: Track): string | null {
     if (!id) return null;
     params.set('source', 'audiomack');
     params.set('id', id);
+  } else if (track.source === 'youtube') {
+    const id = (track.sourceId || track.id.replace(/^youtube:/, '')).replace(/[^A-Za-z0-9_-]/g, '');
+    if (!id) return null;
+    params.set('source', 'youtube');
+    params.set('id', id);
   } else {
     if (!track.audioUrl) return null;
     const url = resolveApiUrl(track.audioUrl);

@@ -17,7 +17,7 @@
  * the audio element CORS-clean so Web Audio never gets silenced by tainted media.
  */
 
-import { proxyUrl, resolveApiUrl } from '../api/base';
+import { apiJson, proxyUrl, resolveApiUrl } from '../api/base';
 import { useStore, type AppState, type PlayerState } from '../store';
 import type { BandSettings, Track } from '../types';
 import { getAudioBlob } from '../utils/idb';
@@ -216,6 +216,33 @@ function applySource(src: string, crossOrigin: boolean, token: number): void {
   if (token === loadToken && player.isPlaying) safePlay();
 }
 
+/**
+ * Asks the API server to find a playable stream for a track that has no
+ * stream URL (saved library entries, YouTube results). The server resolves
+ * SoundCloud/Audiomack catalogs by id or artist + title, and serves
+ * audio-only YouTube streams via /api/youtube/audio-stream.
+ */
+async function resolveFallbackStream(track: Track): Promise<string | null> {
+  if (track.source === 'local-device') return null;
+  const id = track.sourceId || (track.source ? track.id.replace(new RegExp(`^${track.source}:`), '') : '');
+  const params = new URLSearchParams();
+  if (track.source && track.source !== 'subsonic' && track.source !== 'navidrome') params.set('source', track.source);
+  if (id && !id.includes(':')) params.set('id', id);
+  if (track.artist) params.set('artist', track.artist);
+  if (track.title) params.set('title', track.title);
+  if (track.album) params.set('album', track.album);
+  try {
+    const data = await apiJson<{ matched?: boolean; track?: { audioUrl?: string; streamUrl?: string } }>(
+      `/api/stream/resolve?${params.toString()}`,
+      { timeoutMs: 20000 },
+    );
+    const url = data.track?.audioUrl || data.track?.streamUrl;
+    return data.matched && url ? url : null;
+  } catch {
+    return null;
+  }
+}
+
 async function loadTrack(track: Track, token: number): Promise<void> {
   try {
     const isLocalOrCached = track.source === 'local-device' || Boolean(track.offline);
@@ -233,24 +260,36 @@ async function loadTrack(track: Track, token: number): Promise<void> {
       }
     }
 
-    if (!track.audioUrl) throw new Error('This track has no audio URL.');
+    if (!track.audioUrl) {
+      // No stream URL (e.g. saved YouTube / library track): resolve a playable
+      // stream on the server instead of failing playback.
+      const fallbackUrl = await resolveFallbackStream(track);
+      if (token !== loadToken) return;
+      if (!fallbackUrl) {
+        throw new Error('This track has no audio URL.');
+      }
+      track = { ...track, audioUrl: fallbackUrl };
+    }
     if (token !== loadToken) return;
+
+    const activeAudioUrl = track.audioUrl;
+    if (!activeAudioUrl) throw new Error('This track has no audio URL.');
 
     const isSubsonic = track.source === 'subsonic' || track.source === 'navidrome';
     const isSoundCloud = track.source === 'soundcloud';
     const isAudiomack = track.source === 'audiomack';
     lastMeta = { token, track, usedDirect: isSubsonic, triedProxyFallback: false };
     if (isSubsonic) {
-      applySource(track.audioUrl, true, token);
+      applySource(activeAudioUrl, true, token);
     } else if (isSoundCloud || isAudiomack) {
       // Same-origin API stream (progressive MP3/M4A or stitched fMP4) with Range support.
-      const resolved = resolveApiUrl(track.audioUrl);
+      const resolved = resolveApiUrl(activeAudioUrl);
       const crossOrigin = /^https?:\/\//i.test(resolved) && !resolved.startsWith(window.location.origin);
       applySource(resolved, crossOrigin, token);
-    } else if (/^\/api\//.test(track.audioUrl) || /^https?:\/\/[^/]+\/api\//i.test(track.audioUrl)) {
-      applySource(resolveApiUrl(track.audioUrl), false, token);
+    } else if (/^\/api\//.test(activeAudioUrl) || /^https?:\/\/[^/]+\/api\//i.test(activeAudioUrl)) {
+      applySource(resolveApiUrl(activeAudioUrl), false, token);
     } else {
-      applySource(proxyUrl(track.audioUrl), false, token);
+      applySource(proxyUrl(activeAudioUrl), false, token);
     }
   } catch (error) {
     if (token !== loadToken) return;

@@ -107,6 +107,11 @@ function collectVideoRenderers(root: unknown, limit: number): RawVideoRenderer[]
   return found;
 }
 
+/** Server-side audio stream proxy URL for a YouTube video (m4a/webm, Range-aware). */
+export function youtubeAudioStreamUrl(videoId: string): string {
+  return `/api/youtube/audio-stream?videoId=${encodeURIComponent(String(videoId))}`;
+}
+
 /** Parses a public YouTube playlist via its RSS feed (no API key required). */
 export async function fetchYouTubePlaylist(playlistId: string, limit = 24): Promise<ClientTrack[]> {
   const id = playlistId.replace(/[^a-zA-Z0-9_-]/g, '');
@@ -135,7 +140,8 @@ export async function fetchYouTubePlaylist(playlistId: string, limit = 24): Prom
       album: 'YouTube Music',
       duration: 0,
       coverArt: `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`,
-      audioUrl: '',
+      audioUrl: youtubeAudioStreamUrl(videoId),
+      streamUrl: youtubeAudioStreamUrl(videoId),
       source: 'youtube',
       sourceId: videoId,
       shareUrl: `${YT_ORIGIN}/watch?v=${videoId}`,
@@ -193,7 +199,8 @@ export async function searchYouTube(query: string, limit = 12): Promise<ClientTr
       album: 'YouTube',
       duration,
       coverArt,
-      audioUrl: '',
+      audioUrl: youtubeAudioStreamUrl(videoId),
+      streamUrl: youtubeAudioStreamUrl(videoId),
       source: 'youtube',
       sourceId: videoId,
       shareUrl: `${YT_ORIGIN}/watch?v=${videoId}`,
