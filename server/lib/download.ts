@@ -169,6 +169,79 @@ interface TimedLyric {
   timeStamp: number;
 }
 
+/**
+ * Transcodes non-MP3 audio (m4a, mp4, aac, webm, opus) to 320kbps MP3
+ * using ffmpeg-static. Returns a Buffer containing the MP3 audio.
+ * Falls back to returning the original buffer if transcoding fails.
+ */
+export async function transcodeToMp3(buffer: Buffer): Promise<Buffer> {
+  const ffmpegPath = require('ffmpeg-static');
+  const { spawn } = require('child_process');
+  const { tmpdir } = require('os');
+  const path = require('path');
+  const fs = require('fs');
+
+  const inputPath = path.join(tmpdir(), `obsidian-input-${Date.now()}${getExtensionFromMime(buffer)}.bin`);
+  const outputPath = path.join(tmpdir(), `obsidian-output-${Date.now()}.mp3`);
+
+  return new Promise((resolve, reject) => {
+    // Write input buffer to temp file
+    fs.writeFile(inputPath, buffer, (writeErr: any) => {
+      if (writeErr) {
+        // Fall back to original buffer
+        resolve(buffer);
+        return;
+      }
+
+      // Spawn ffmpeg process
+      const ffmpeg = spawn(ffmpegPath, [
+        '-y',           // Overwrite output file
+        '-i', inputPath,
+        '-vn',          // No video
+        '-acodec', 'libmp3lame',
+        '-b:a', '320k',
+        '-f', 'mp3',
+        outputPath,
+      ], { stdio: ['ignore', 'ignore', 'pipe'] });
+
+      ffmpeg.on('error', (err: any) => {
+        // Clean up temp files and fall back
+        fs.unlinkSync(inputPath);
+        resolve(buffer);
+      });
+
+      ffmpeg.on('close', (code: any) => {
+        try {
+          // Clean up input file
+          fs.unlinkSync(inputPath);
+
+          if (code === 0 && fs.existsSync(outputPath)) {
+            const mp3Buffer = fs.readFileSync(outputPath);
+            fs.unlinkSync(outputPath);
+            resolve(mp3Buffer);
+          } else {
+            // Fall back to original buffer
+            resolve(buffer);
+          }
+        } catch {
+          resolve(buffer);
+        }
+      });
+    });
+  });
+}
+
+/** Infers file extension from MIME type for temp file creation. */
+function getExtensionFromMime(buffer: Buffer): string {
+  const fmt = inferAudioFormat(buffer);
+  if (fmt.ext === 'm4a') return '.m4a';
+  if (fmt.ext === 'webm') return '.webm';
+  if (fmt.ext === 'ogg') return '.ogg';
+  if (fmt.ext === 'flac') return '.flac';
+  if (fmt.ext === 'wav') return '.wav';
+  return '.bin';
+}
+
 function parseLrc(text: string): TimedLyric[] {
   const lines: TimedLyric[] = [];
   for (const rawLine of text.split(/\r?\n/)) {
@@ -189,25 +262,29 @@ function parseLrc(text: string): TimedLyric[] {
 }
 
 /**
- * Embeds ID3v2.3 tags into MP3 audio. Non-MP3 containers are returned
- * unchanged (ID3 applies only to MPEG audio). Tagging failures degrade to
- * returning the raw audio instead of failing the download.
+ * Embeds ID3v2.3 tags into MP3 audio. Non-MP3 containers are transcoded
+ * to 320kbps MP3 via ffmpeg-static before tagging. Tagging failures degrade
+ * to returning the raw audio instead of failing the download.
  */
 export async function prepareTaggedDownload(audio: AudioPayload, meta: DownloadMetadata): Promise<PreparedDownload> {
   const title = (meta.title || 'Untitled').trim().slice(0, 200);
   const artist = (meta.artist || 'Unknown Artist').trim().slice(0, 200);
   const album = (meta.album || 'Unknown Album').trim().slice(0, 200);
-  const ext = audio.ext;
-  const fileName = `${sanitizeDownloadName(`${title} - ${artist}`)}.${ext}`;
-
-  if (!audio.isMp3 && ext !== 'mp3') {
-    return { buffer: audio.buffer, mime: audio.mime, ext, fileName, tagged: false, coverEmbedded: false, lyricsEmbedded: false };
-  }
 
   let buffer = audio.buffer;
+  let ext = audio.ext;
+  let mime = audio.mime;
   let tagged = false;
   let coverEmbedded = false;
   let lyricsEmbedded = false;
+
+  // Transcode non-MP3 formats to 320kbps MP3 for ID3 tagging
+  if (!audio.isMp3 && ext !== 'mp3') {
+    buffer = await transcodeToMp3(buffer);
+    // After transcoding, treat as MP3
+    ext = 'mp3';
+    mime = 'audio/mpeg';
+  }
 
   try {
     buffer = stripId3Header(buffer);
@@ -264,7 +341,6 @@ export async function prepareTaggedDownload(audio: AudioPayload, meta: DownloadM
     tagged = true;
   } catch (error) {
     console.warn('[download] ID3 tagging failed; serving untagged audio:', error instanceof Error ? error.message : error);
-    buffer = audio.buffer;
     tagged = false;
     coverEmbedded = false;
     lyricsEmbedded = false;
@@ -272,9 +348,9 @@ export async function prepareTaggedDownload(audio: AudioPayload, meta: DownloadM
 
   return {
     buffer,
-    mime: tagged ? 'audio/mpeg' : audio.mime,
+    mime: tagged ? 'audio/mpeg' : mime,
     ext: tagged ? 'mp3' : ext,
-    fileName: tagged ? `${sanitizeDownloadName(`${title} - ${artist}`)}.mp3` : fileName,
+    fileName: tagged ? `${sanitizeDownloadName(`${title} - ${artist}`)}.mp3` : `${sanitizeDownloadName(`${title} - ${artist}`)}.${ext}`,
     tagged,
     coverEmbedded,
     lyricsEmbedded,

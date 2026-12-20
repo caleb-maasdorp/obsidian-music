@@ -151,7 +151,7 @@ export function TrackRow({
       <button
         type="button"
         onClick={() => playTrack(track, context)}
-        className="min-w-0 flex-1 text-left"
+        className="relative min-w-0 flex-1 text-left"
       >
         <span
           className={cx(
@@ -281,6 +281,78 @@ export function TrackRow({
         >
           <Heart size={15} fill={liked ? 'currentColor' : 'none'} />
         </IconButton>
+
+        {/* Mobile: More Actions button (⋮) - opens popover menu */}
+        <div className="relative sm:hidden" ref={menuRef}>
+          <IconButton
+            label="More actions"
+            small
+            onClick={() => setMenuOpen((open) => !open)}
+          >
+            <X size={15} />
+          </IconButton>
+          {menuOpen && !track.offline ? (
+            <div className="absolute right-0 top-9 z-30 w-48 rounded-2xl border border-[var(--border-strong)] bg-[var(--surface-solid)] p-1.5 shadow-2xl">
+              <p className="px-2.5 pb-1 pt-1.5 text-[10px] font-semibold uppercase tracking-wider text-[var(--text-faint)]">
+                More actions
+              </p>
+              <div className="flex flex-col gap-1">
+                {!offline ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      void cache(track);
+                    }}
+                    className="flex items-center gap-2 rounded-xl px-2.5 py-1.5 text-left text-xs font-medium text-[var(--text)] transition-colors hover:bg-[var(--surface-3)]"
+                  >
+                    <CloudDownload size={14} />
+                    Save for offline
+                  </button>
+                ) : null}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMenuOpen(false);
+                    void download(track);
+                  }}
+                  className="flex items-center gap-2 rounded-xl px-2.5 py-1.5 text-left text-xs font-medium text-[var(--text)] transition-colors hover:bg-[var(--surface-3)]"
+                >
+                  <Download size={14} />
+                  Download MP3
+                </button>
+                {playlists.length > 0 ? (
+                  <div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMenuOpen(false);
+                        // Focus on playlist selection
+                      }}
+                      className="flex w-full items-center gap-2 rounded-xl px-2.5 py-1.5 text-left text-xs font-medium text-[var(--text)] transition-colors hover:bg-[var(--surface-3)]"
+                    >
+                      <ListPlus size={14} />
+                      Add to playlist
+                    </button>
+                  </div>
+                ) : null}
+                {onRemove ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      onRemove();
+                    }}
+                    className="flex items-center gap-2 rounded-xl px-2.5 py-1.5 text-left text-xs font-medium text-[var(--text)] transition-colors hover:bg-[var(--surface-3)]"
+                  >
+                    <Trash2 size={14} />
+                    Remove from library
+                  </button>
+                ) : null}
+              </div>
+            </div>
+          ) : null}
+        </div>
 
         {onRemove ? (
           <IconButton label={removeLabel} small onClick={onRemove}>
