@@ -910,6 +910,35 @@ export function FullScreenPlayer() {
             </div>
           ) : mode === 'lyrics' ? (
             <div className="relative z-10 flex min-h-0 flex-1 flex-col px-3 pb-2">
+              {/* Compact mini track header: small cover + title + artist, single row */}
+              <div className="flex items-center gap-3 mb-2">
+                {track && track.coverArt ? (
+                  <Cover
+                    src={track.coverArt}
+                    alt={track.album || track.title}
+                    rounded="rounded-lg"
+                    className="h-10 w-10 object-cover"
+                  />
+                ) : (
+                  <div
+                    className="h-10 w-10 rounded-lg bg-[var(--surface-2)] flex items-center justify-center text-[var(--text-faint)]"
+                  >
+                    <Disc3 size={12} />
+                  </div>
+                )}
+                <div className="flex-1 min-w-0">
+                  <p className="text-[10px] font-bold uppercase tracking-[0.15em] text-[var(--text-faint)]">
+                    Now playing
+                  </p>
+                  <p className="text-sm font-medium text-[var(--text)] truncate">
+                    {track.title}
+                  </p>
+                  <p className="text-[10px] text-[var(--text-muted)] truncate">
+                    {track.artist}
+                  </p>
+                </div>
+              </div>
+
               <div className="flex flex-shrink-0 flex-wrap items-center justify-center gap-2 px-3 pb-2 pt-3">
                 <LyricsSourceNote lyrics={status === 'ready' ? lyrics : null} />
                 {status === 'loading' ? (
@@ -918,10 +947,10 @@ export function FullScreenPlayer() {
                   </span>
                 ) : null}
                 <button type="button" className="btn btn-sm" onClick={openManualSearch}>
-                  <Search size={13} /> Search Lyrics Manually
+                  <Search size={11} /> Search Lyrics
                 </button>
-                <button type="button" className="btn btn-sm" onClick={openCustomLyrics}>
-                  <Pencil size={13} /> Add / Paste Custom Lyrics
+                <button type="button" className="btn btn-xs" onClick={openCustomLyrics}>
+                  <Pencil size={11} /> Custom Lyrics
                 </button>
               </div>
               <div className="min-h-0 flex-1">

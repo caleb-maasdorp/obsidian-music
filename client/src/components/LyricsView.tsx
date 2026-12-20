@@ -12,7 +12,13 @@ interface LyricsViewProps {
   size?: 'compact' | 'full';
 }
 
-export function LyricsView({ lyrics, currentTime, onSeek, size = 'compact' }: LyricsViewProps) {
+function activeTop(active: HTMLButtonElement, scroller: HTMLDivElement): number {
+  const targetTop = active.offsetTop - scroller.clientHeight / 2 + active.clientHeight / 2;
+  const maxTop = scroller.scrollHeight - scroller.clientHeight;
+  return Math.max(0, Math.min(maxTop, targetTop));
+}
+
+export function LyricsView({ lyrics, currentTime, onSeek, size = 'full' }: LyricsViewProps) {
   const scrollerRef = useRef<HTMLDivElement | null>(null);
   const activeRef = useRef<HTMLButtonElement | null>(null);
   const lastActiveRef = useRef<number>(-2);
@@ -31,16 +37,7 @@ export function LyricsView({ lyrics, currentTime, onSeek, size = 'compact' }: Ly
     const active = activeRef.current;
     if (!scroller || !active) return;
 
-    const targetTop =
-      active.offsetTop - scroller.clientHeight / 2 + active.clientHeight / 2;
-    const maxTop = scroller.scrollHeight - scroller.clientHeight;
-    const clamped = Math.max(0, Math.min(maxTop, targetTop));
-
-    try {
-      scroller.scrollTo({ top: clamped, behavior: 'smooth' });
-    } catch {
-      scroller.scrollTop = clamped;
-    }
+    scroller.scrollTo({ top: activeTop(active, scroller), behavior: 'smooth' });
   }, [activeIndex]);
 
   if (!lyrics || !lyrics.text.trim()) {
@@ -63,9 +60,11 @@ export function LyricsView({ lyrics, currentTime, onSeek, size = 'compact' }: Ly
       <div
         ref={scrollerRef}
         className={cx(
-          'lyric-synced scroll-area relative h-full',
+          'lyric-synced scroll-area relative h-full overflow-hidden',
           size === 'full' && 'lyric-full',
-          size === 'full' ? 'px-1 py-[38vh]' : 'px-1 py-[26vh]',
+          // Generous top/bottom spacer padding so upcoming lines are never cut off
+          size === 'full' && 'py-[35%]',
+          size === 'full' && 'px-6 max-w-2xl mx-auto',
         )}
       >
         {lines.map((line, index) => {
@@ -78,10 +77,17 @@ export function LyricsView({ lyrics, currentTime, onSeek, size = 'compact' }: Ly
               type="button"
               onClick={() => onSeek?.(Math.max(0, line.time))}
               className={cx(
-                'lyric-line',
+                'lyric-line flex items-center select-none',
+                // Active lyric: large bold, left-aligned, scaled up
                 isActive && 'active',
-                isPast && (size === 'full' ? 'lyric-past' : 'opacity-60'),
-                !isActive && !isPast && size === 'full' && 'lyric-blurred',
+                isActive && 'text-left',
+                isActive && 'text-[2xl] sm:text-[3xl] font-bold leading-snug',
+                isActive && 'opacity-100 scale-[1.02]',
+                // Inactive (future) lyric: faded, blurred, left-aligned
+                !isActive && 'opacity-35 blur-[0.6px] hover:opacity-75',
+                !isActive && 'text-left',
+                // Past lyric: slightly less faded
+                isPast && 'opacity-50',
                 size === 'full' && 'md:px-4',
               )}
               aria-current={isActive ? 'true' : undefined}
