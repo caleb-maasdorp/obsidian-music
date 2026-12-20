@@ -268,7 +268,7 @@ export function LibraryView() {
                   value={search}
                   onChange={(event) => setSearch(event.target.value)}
                   placeholder="Filter library"
-                  className="input pl-9"
+                  className="input pl-10"
                   aria-label="Filter library"
                 />
                 {search ? (

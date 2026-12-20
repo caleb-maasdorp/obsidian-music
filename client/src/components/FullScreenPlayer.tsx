@@ -221,6 +221,10 @@ export function FullScreenPlayer() {
   const [videoId, setVideoId] = useState<string | null>(null);
   const [videoLoading, setVideoLoading] = useState(false);
   const [videoError, setVideoError] = useState<string | null>(null);
+  const [videoStreamUrl, setVideoStreamUrl] = useState<string | null>(null);
+  const [videoPlaying, setVideoPlaying] = useState(false);
+  const [videoTime, setVideoTime] = useState(0);
+  const videoRef = useRef<HTMLVideoElement | null>(null);
 
   // Reset to Visuals whenever the player opens for a different track.
   useEffect(() => {
@@ -231,6 +235,9 @@ export function FullScreenPlayer() {
       setMetaView('official');
       setShareReady(false);
       setShareError(null);
+      setVideoStreamUrl(null);
+      setVideoPlaying(false);
+      setVideoTime(0);
       videoResumeRef.current = false;
       dragYRef.current = 0;
       setDragY(0);
@@ -348,15 +355,20 @@ export function FullScreenPlayer() {
     setVideoLoading(true);
     setVideoId(null);
     setVideoError(null);
+    setVideoStreamUrl(null);
+    setVideoPlaying(false);
+    setVideoTime(0);
     const query = `${track.artist} ${track.title} Official Music Video`;
-    apiJson<{ videoId?: string; title?: string }>(
+    apiJson<{ videoId?: string; title?: string; streamUrl?: string }>(
       `/api/youtube/video?q=${encodeURIComponent(query)}`,
       { timeoutMs: 25000 },
     )
       .then((data) => {
         if (cancelled) return;
-        if (data.videoId) setVideoId(data.videoId);
-        else setVideoError('No music video found for this track.');
+        if (data.videoId) {
+          setVideoId(data.videoId);
+          setVideoStreamUrl(data.streamUrl ?? null);
+        } else setVideoError('No music video found for this track.');
       })
       .catch((error: unknown) => {
         if (!cancelled) setVideoError(getErrorMessage(error));
@@ -462,6 +474,35 @@ export function FullScreenPlayer() {
       videoResumeRef.current = false;
     }
     setMode(nextMode);
+  };
+
+  // ===== Native video controls (glass overlay + main transport button) =====
+  const videoActive = mode === 'video' && videoStreamUrl != null;
+
+  const toggleVideoPlay = () => {
+    const video = videoRef.current;
+    if (!video) return;
+    if (video.paused) void video.play().catch(() => undefined);
+    else video.pause();
+  };
+
+  const enterVideoFullscreen = () => {
+    const video = videoRef.current;
+    if (!video) return;
+    if (typeof video.requestFullscreen === 'function') {
+      video.requestFullscreen().catch(() => undefined);
+      return;
+    }
+    // iOS Safari: <video> plays inline and expands via webkitEnterFullscreen.
+    (video as HTMLVideoElement & { webkitEnterFullscreen?: () => void }).webkitEnterFullscreen?.();
+  };
+
+  const handleVideoEnded = () => {
+    setVideoPlaying(false);
+    if (videoResumeRef.current) {
+      // Returning to Visuals resumes the track where the audio was paused.
+      switchMode('visuals');
+    }
   };
 
   // ===== A-B section loop =====
@@ -582,6 +623,13 @@ export function FullScreenPlayer() {
 
   const duration = player.duration > 0 ? player.duration : track?.duration ?? 0;
   const progress = duration > 0 ? Math.min(100, Math.max(0, (player.currentTime / duration) * 100)) : 0;
+  // While the native music video plays, the scrubber follows the video element.
+  const scrubTime = videoActive ? videoTime : player.currentTime;
+  const effectiveProgress = videoActive
+    ? duration > 0
+      ? Math.min(100, Math.max(0, (videoTime / duration) * 100))
+      : 0
+    : progress;
   const liked = track ? likedIds.includes(track.id) : false;
   const offline = track ? track.source === 'local-device' || Boolean(track.offline) : false;
   const downloading = track ? downloadBusyId === track.id : false;
@@ -592,7 +640,7 @@ export function FullScreenPlayer() {
 
   return (
     <section
-      className="fullscreen-player"
+      className="fullscreen-player fixed inset-0 flex max-h-screen flex-col justify-between overflow-hidden pt-[max(env(safe-area-inset-top),12px)] pb-[max(env(safe-area-inset-bottom),12px)]"
       aria-label="Full-screen player"
       role="dialog"
       aria-modal="true"
@@ -633,7 +681,7 @@ export function FullScreenPlayer() {
       />
 
       {/* Header */}
-      <header className="relative z-10 flex flex-shrink-0 items-center gap-2 px-4 pb-2 pt-[max(14px,env(safe-area-inset-top))] sm:px-6">
+      <header className="relative z-10 flex flex-shrink-0 items-center gap-2 px-4 pb-2 sm:px-6">
         <IconButton label="Close full-screen player" onClick={() => setShowFullScreen(false)}>
           <ChevronDown size={24} />
         </IconButton>
@@ -715,7 +763,7 @@ export function FullScreenPlayer() {
                   {vinyl ? (
                     <div
                       className={cx(
-                        'vinyl-shell fs-art-scale relative aspect-square w-[min(68vw,286px)]',
+                        'vinyl-shell fs-art-scale relative aspect-square h-[34vh] w-auto max-h-[34vh] md:h-[42vh] md:max-h-[42vh]',
                         player.isPlaying && 'fs-art-playing',
                       )}
                       style={{ boxShadow: `0 34px 90px -24px ${colorA}, 0 0 0 1px rgba(255,255,255,0.12) inset` }}
@@ -747,7 +795,7 @@ export function FullScreenPlayer() {
                   ) : (
                     <div
                       className={cx(
-                        'fs-art-scale relative aspect-square w-[min(64vw,276px)] overflow-hidden rounded-[28px] border border-white/15 bg-black/30',
+                        'fs-art-scale relative aspect-square h-[34vh] w-auto max-h-[34vh] overflow-hidden rounded-[28px] border border-white/15 bg-black/30 md:h-[42vh] md:max-h-[42vh]',
                         player.isPlaying && 'fs-art-playing',
                       )}
                       style={{ boxShadow: `0 30px 80px -18px ${colorA}, 0 0 0 1px rgba(255,255,255,0.06) inset` }}
@@ -913,6 +961,45 @@ export function FullScreenPlayer() {
                       Finding the official video...
                     </div>
                   ) : videoId ? (
+                    videoStreamUrl ? (
+                      <div className="relative h-full w-full">
+                        <video
+                          key={videoId}
+                          ref={videoRef}
+                          className="h-full w-full bg-black object-contain"
+                          src={videoStreamUrl}
+                          aria-label={`${track.artist} - ${track.title} Official Music Video`}
+                          autoPlay
+                          playsInline
+                          onPlay={() => setVideoPlaying(true)}
+                          onPause={() => setVideoPlaying(false)}
+                          onTimeUpdate={() => setVideoTime(videoRef.current?.currentTime ?? 0)}
+                          onEnded={handleVideoEnded}
+                        />
+                        <div className="pointer-events-none absolute inset-x-0 bottom-0 flex items-center gap-2 bg-gradient-to-t from-black/75 to-transparent p-3 sm:p-4">
+                          <button
+                            type="button"
+                            onClick={toggleVideoPlay}
+                            aria-label={videoPlaying ? 'Pause video' : 'Play video'}
+                            className="icon-btn icon-btn-sm pointer-events-auto bg-white/10"
+                          >
+                            {videoPlaying ? (
+                              <Pause size={15} fill="currentColor" />
+                            ) : (
+                              <Play size={15} fill="currentColor" className="translate-x-[1px]" />
+                            )}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={enterVideoFullscreen}
+                            aria-label="Expand video"
+                            className="icon-btn icon-btn-sm pointer-events-auto bg-white/10"
+                          >
+                            <MonitorPlay size={15} />
+                          </button>
+                        </div>
+                      </div>
+                    ) : (
                     <iframe
                       key={videoId}
                       className="h-full w-full"
@@ -922,6 +1009,7 @@ export function FullScreenPlayer() {
                       allowFullScreen
                       referrerPolicy="strict-origin-when-cross-origin"
                     />
+                    )
                   ) : (
                     <div className="flex h-full flex-col items-center justify-center gap-2 px-6 text-center">
                       <span className="flex h-12 w-12 items-center justify-center rounded-2xl bg-white/5 text-[var(--text-muted)]">
@@ -950,7 +1038,7 @@ export function FullScreenPlayer() {
           )}
 
           {/* ===== Persistent transport controls ===== */}
-          <div className="relative z-10 flex-shrink-0 border-t border-white/10 bg-black/35 px-4 pb-[max(12px,env(safe-area-inset-bottom))] pt-3 backdrop-blur-xl sm:px-6">
+          <div className="relative z-10 flex-shrink-0 border-t border-white/10 bg-black/35 px-4 pt-3 backdrop-blur-xl sm:px-6">
             <div className="mx-auto w-full max-w-xl">
               <input
                 type="range"
@@ -958,14 +1046,21 @@ export function FullScreenPlayer() {
                 min={0}
                 max={Math.max(1, duration)}
                 step={0.1}
-                value={Math.min(player.currentTime, Math.max(1, duration))}
+                value={Math.min(scrubTime, Math.max(1, duration))}
                 disabled={duration <= 0}
-                onChange={(event) => seekTo(Number(event.target.value))}
+                onChange={(event) => {
+                  const value = Number(event.target.value);
+                  if (videoActive && videoRef.current) {
+                    videoRef.current.currentTime = value;
+                  } else {
+                    seekTo(value);
+                  }
+                }}
                 aria-label="Seek"
-                style={{ '--p': `${progress}%` } as CSSProperties}
+                style={{ '--p': `${effectiveProgress}%` } as CSSProperties}
               />
               <div className="tabular-nums mt-1 flex items-center justify-between text-[11px] font-medium text-[var(--text-muted)]">
-                <span>{formatTime(player.currentTime)}</span>
+                <span>{formatTime(scrubTime)}</span>
                 <span>{duration > 0 ? formatTime(duration) : '--:--'}</span>
               </div>
 
@@ -982,11 +1077,22 @@ export function FullScreenPlayer() {
                 </IconButton>
                 <button
                   type="button"
-                  onClick={togglePlay}
-                  aria-label={player.isPlaying ? 'Pause' : 'Play'}
+                  onClick={() => {
+                    if (videoActive) toggleVideoPlay();
+                    else togglePlay();
+                  }}
+                  aria-label={
+                    videoActive ? (videoPlaying ? 'Pause video' : 'Play video') : player.isPlaying ? 'Pause' : 'Play'
+                  }
                   className="flex h-14 w-14 flex-shrink-0 items-center justify-center rounded-full bg-[var(--accent)] text-[var(--accent-contrast)] shadow-2xl transition-transform duration-150 hover:scale-105 active:scale-95 sm:h-16 sm:w-16"
                 >
-                  {player.isPlaying ? (
+                  {videoActive ? (
+                    videoPlaying ? (
+                      <Pause size={26} fill="currentColor" />
+                    ) : (
+                      <Play size={26} fill="currentColor" className="translate-x-[2px]" />
+                    )
+                  ) : player.isPlaying ? (
                     <Pause size={26} fill="currentColor" />
                   ) : (
                     <Play size={26} fill="currentColor" className="translate-x-[2px]" />

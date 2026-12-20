@@ -40,11 +40,13 @@ import {
   resolveAudiomackStream,
   fetchAudiomackAudio,
   searchAudiomackPlaylists,
+  searchAudiomackAlbums,
   getAudiomackPlaylistTracks,
   scoreTrackMatch,
   type CommunityPlaylist,
 } from './lib/audiomack.ts';
 import { fetchYouTubePlaylist, searchYouTube } from './lib/youtube.ts';
+import { resolveProgressiveMp4, type VideoFormat } from './lib/youtube-stream.ts';
 import {
   findBestItunesTrack,
   recommendationsForSeeds,
@@ -758,6 +760,32 @@ app.get('/api/discover/artists', async (req: Request, res: Response) => {
   }
 });
 
+/**
+ * Relevance score for an album against the query: an exact phrase in the
+ * title wins; artist agreement and word overlap add context. Single-word
+ * matches for multi-word queries are treated as low relevance.
+ */
+function scoreAlbumMatch(query: string, title: string, artist: string): number {
+  const q = normalizeText(query);
+  const titleN = normalizeText(title);
+  const artistN = normalizeText(artist);
+  const words = q.split(/\s+/).filter(Boolean);
+  const titleHits = words.filter((word) => titleN.includes(word)).length;
+  const artistHit = words.some((word) => artistN.includes(word));
+  let score = 0;
+  if (titleN.includes(q)) {
+    score += 100;
+  } else if (words.length > 1 && titleHits >= 1) {
+    score += 60;
+  }
+  if (artistHit) score += 30;
+  score += 5 * words.filter((word) => titleN.includes(word) || artistN.includes(word)).length;
+  if (words.length > 1 && !titleN.includes(q) && titleHits <= 1) {
+    score = Math.min(score, 20);
+  }
+  return score;
+}
+
 app.get('/api/discover/albums', async (req: Request, res: Response) => {
   const query = queryString(req.query.q);
   const limit = clampInt(req.query.limit, 12, 1, 25);
@@ -766,9 +794,51 @@ app.get('/api/discover/albums', async (req: Request, res: Response) => {
     return;
   }
   try {
-    const albums = await itunesSearchAlbums(query, limit);
-    res.setHeader('Cache-Control', 'public, max-age=600');
-    res.json({ albums });
+    // Official studio albums plus community album collections, in parallel.
+    const [itunes, playlists, amAlbums] = await Promise.all([
+      itunesSearchAlbums(query, limit).catch(() => []),
+      searchSoundCloudPlaylists(query, limit, soundCloudOverride(req)).catch(() => []),
+      searchAudiomackAlbums(query, limit).catch(() => []),
+    ]);
+    const candidates: { album: ItunesAlbum; score: number; source: number }[] = [
+      ...itunes.map((album, index) => ({
+        album,
+        score: scoreAlbumMatch(query, album.title, album.artist),
+        source: index,
+      })),
+      ...playlists.map((playlist, index) => ({
+        album: {
+          id: Number(playlist.id.replace(/^soundcloud:/, '')) || 0,
+          title: playlist.title,
+          artist: playlist.creator,
+          genre: playlist.genre || '',
+          trackCount: playlist.trackCount,
+          coverArt: playlist.coverArt,
+          shareUrl: playlist.shareUrl,
+        },
+        score: scoreAlbumMatch(query, playlist.title, playlist.creator),
+        source: 1000 + index,
+      })),
+      ...amAlbums.map((album, index) => ({
+        album: {
+          id: Number(album.id.replace(/^audiomack:/, '')) || 0,
+          title: album.title,
+          artist: album.creator,
+          genre: album.genre || '',
+          trackCount: album.trackCount,
+          coverArt: album.coverArt,
+          shareUrl: album.shareUrl,
+        },
+        score: scoreAlbumMatch(query, album.title, album.creator),
+        source: 2000 + index,
+      })),
+    ];
+    const ranked = candidates
+      .filter((entry) => entry.score > 0)
+      .sort((a, b) => b.score - a.score || a.source - b.source)
+      .slice(0, limit);
+    res.setHeader('Cache-Control', 'public, max-age=120');
+    res.json({ albums: ranked.map((entry) => entry.album) });
   } catch (error) {
     console.error('[discover] album search failed:', error);
     res.status(502).json({ error: 'Could not search albums' });
@@ -954,6 +1024,7 @@ app.get('/api/youtube/video', async (req: Request, res: Response) => {
       return;
     }
     res.setHeader('Cache-Control', 'public, max-age=600');
+    const progressive = await resolveProgressiveMp4(first.sourceId).catch(() => null);
     res.json({
       query,
       videoId: first.sourceId,
@@ -961,11 +1032,79 @@ app.get('/api/youtube/video', async (req: Request, res: Response) => {
       author: first.artist,
       thumbnail: first.coverArt,
       url: first.shareUrl,
+      // Native <video> source (server-proxied progressive MP4 with Range support).
+      streamUrl: progressive?.url ? `/api/youtube/video-stream?videoId=${encodeURIComponent(first.sourceId)}` : undefined,
       embedUrl: `https://www.youtube.com/embed/${first.sourceId}?autoplay=1&rel=0&modestbranding=1&playsinline=1`,
     });
   } catch (error) {
     console.error('[youtube] video lookup failed:', error);
     res.status(502).json({ error: errorMessage(error) || 'Could not find a music video' });
+  }
+});
+
+/**
+ * Proxies a YouTube progressive MP4 stream for the native <video> player.
+ * Forwards Range requests (206 / Content-Range) so the browser can seek.
+ */
+app.get('/api/youtube/video-stream', async (req: Request, res: Response) => {
+  const videoId = queryString(req.query.videoId);
+  if (!videoId || !/^[A-Za-z0-9_-]{6,15}$/.test(videoId)) {
+    res.status(400).json({ error: 'Provide a valid videoId' });
+    return;
+  }
+  const embedUrl = `https://www.youtube.com/embed/${videoId}?autoplay=1&rel=0&modestbranding=1&playsinline=1`;
+  let format: VideoFormat | null = null;
+  try {
+    format = await resolveProgressiveMp4(videoId);
+  } catch (error) {
+    console.error('[youtube] stream format lookup failed:', error);
+  }
+  if (!format?.url) {
+    res.status(404).json({ error: 'No directly playable MP4 stream for this video', fallback: embedUrl });
+    return;
+  }
+  const range = req.headers.range;
+  const controller = new AbortController();
+  req.on('close', () => controller.abort());
+  try {
+    const upstream = await fetch(format.url, {
+      redirect: 'follow',
+      signal: controller.signal,
+      headers: {
+        'user-agent': USER_AGENT,
+        ...(range ? { range } : {}),
+      },
+    });
+    if (!upstream.ok && upstream.status !== 206) {
+      res.status(upstream.status === 416 ? 416 : 502).json({
+        error: `Upstream stream request failed (HTTP ${upstream.status})`,
+        fallback: embedUrl,
+      });
+      return;
+    }
+    if (!upstream.body) throw new Error('Upstream stream returned an empty body');
+    const isPartial = upstream.status === 206;
+    res.status(isPartial ? 206 : 200);
+    res.setHeader('Content-Type', 'video/mp4');
+    res.setHeader('Accept-Ranges', 'bytes');
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('X-Video-Itag', String(format.itag));
+    const contentLength = upstream.headers.get('content-length');
+    if (contentLength) res.setHeader('Content-Length', contentLength);
+    if (isPartial) {
+      const contentRange = upstream.headers.get('content-range');
+      if (contentRange) res.setHeader('Content-Range', contentRange);
+    }
+    const body = Readable.fromWeb(upstream.body as unknown as import('node:stream/web').ReadableStream);
+    body.pipe(res);
+    req.on('close', () => body.destroy());
+  } catch (error) {
+    if (!res.headersSent) {
+      console.error('[youtube] stream proxy failed:', error);
+      res.status(502).json({ error: errorMessage(error) || 'Could not stream the video', fallback: embedUrl });
+    } else {
+      res.destroy();
+    }
   }
 });
 

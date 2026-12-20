@@ -68,11 +68,16 @@ export function useAppHeight(): void {
     update();
     window.addEventListener('resize', update);
     window.addEventListener('orientationchange', update);
+    // iOS Safari fires `scroll` on the visual viewport (not `resize`) when the
+    // URL bar shows/hides; without this the cached height goes stale and the
+    // full-screen player clips the header or overflows the bottom controls.
     window.visualViewport?.addEventListener('resize', update);
+    window.visualViewport?.addEventListener('scroll', update);
     return () => {
       window.removeEventListener('resize', update);
       window.removeEventListener('orientationchange', update);
       window.visualViewport?.removeEventListener('resize', update);
+      window.visualViewport?.removeEventListener('scroll', update);
     };
   }, []);
 }

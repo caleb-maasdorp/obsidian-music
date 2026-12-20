@@ -258,6 +258,37 @@ export async function searchAudiomackPlaylists(query: string, limit = 12): Promi
   return playlists;
 }
 
+/** Search Audiomack community albums (returned as community collection shape). */
+export async function searchAudiomackAlbums(query: string, limit = 12): Promise<CommunityPlaylist[]> {
+  const q = query.trim();
+  if (!q) return [];
+  const safeLimit = clampInt(limit, 12, 1, 30);
+  const results = await runAudiomackSearch(q, 'albums');
+  const albums: CommunityPlaylist[] = [];
+  for (const item of results) {
+    if (item.type && String(item.type) !== 'album') continue;
+    const id = pickString(item, ['id']);
+    if (!id) continue;
+    const artist = asRecord(item.artist);
+    const image = pickString(item, ['image', 'image_base', 'coverUrl']);
+    const slug = pickString(item, ['url_slug']);
+    albums.push({
+      id: `audiomack:${id}`,
+      source: 'audiomack',
+      title: pickString(item, ['title', 'name']) || 'Untitled Album',
+      creator: pickString(artist, ['name']) || pickString(item, ['uploader_name']) || 'Audiomack',
+      description: pickString(item, ['description']).slice(0, 240),
+      trackCount: pickNumber(item, ['track_count']),
+      duration: pickNumber(item, ['tracks_total_seconds']),
+      coverArt: image,
+      genre: pickString(item, ['genre']),
+      shareUrl: slug ? `${AM_WEB}/album/${slug}` : `${AM_WEB}/album/${id}`,
+    });
+    if (albums.length >= safeLimit) break;
+  }
+  return albums;
+}
+
 /** Fetches and maps the tracks of an Audiomack playlist. */
 export async function getAudiomackPlaylistTracks(playlistId: string): Promise<ClientTrack[]> {
   const id = String(playlistId).replace(/^audiomack:/, '').replace(/[^0-9]/g, '');

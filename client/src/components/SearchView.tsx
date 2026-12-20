@@ -770,7 +770,7 @@ export function SearchView() {
             <div className="flex flex-col items-center gap-2 py-8 text-center">
               <p className="text-sm font-semibold">No albums found</p>
               <p className="max-w-sm text-xs leading-relaxed text-[var(--text-muted)]">
-                Try another album or artist name. Album metadata comes from the Apple iTunes catalog.
+                Try another album or artist name. Albums are searched across the Apple iTunes catalog, SoundCloud and Audiomack collections.
               </p>
             </div>
           </SectionCard>
