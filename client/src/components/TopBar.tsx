@@ -14,14 +14,9 @@ import { IconButton } from './common';
 
 const VIEW_TITLES: Record<ViewId, string> = {
   home: 'Home',
-  library: 'Your Library',
-  ai: 'AI Playlist Generator',
   search: 'Search',
-  jamendo: 'Jamendo',
-  soundcloud: 'SoundCloud Underground',
-  'internet-archive': 'Internet Archive',
-  subsonic: 'Subsonic / Navidrome',
   playlists: 'Playlists',
+  library: 'Your Library',
   settings: 'Settings',
 };
 

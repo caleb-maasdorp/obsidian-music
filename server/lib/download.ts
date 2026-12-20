@@ -78,7 +78,7 @@ export function inferAudioFormat(buffer: Buffer, mimeHint = '', url = ''): { mim
   return { mime: mime.startsWith('audio/') ? mime.split(';')[0] : 'audio/mpeg', ext: 'mp3', isMp3: true };
 }
 
-/** Downloads a remote audio file (used for Jamendo CDN / direct URLs). */
+/** Downloads a remote audio file (used for direct URLs and tagged downloads). */
 export async function fetchRemoteAudio(url: string): Promise<AudioPayload> {
   let target: URL;
   try {

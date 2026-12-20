@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import {
   Check,
   CircleAlert,
@@ -11,15 +11,12 @@ import {
   Loader2,
   Palette,
   RefreshCw,
-  Server,
   Settings,
   SlidersHorizontal,
   Trash2,
-  Wifi,
 } from 'lucide-react';
 import { getHealth } from '../api/ai';
 import { getErrorMessage } from '../api/base';
-import { isSubsonicConfigured, pingSubsonic } from '../api/subsonic.adapter';
 import { useStore } from '../store';
 import type { HealthResponse, ThemeId } from '../types';
 import { formatBytes, cx } from '../utils/format';
@@ -51,19 +48,11 @@ const THEMES: Array<{ id: ThemeId; name: string; description: string; swatches: 
 export function SettingsView() {
   const theme = useStore((state) => state.theme);
   const setTheme = useStore((state) => state.setTheme);
-  const subsonic = useStore((state) => state.subsonic);
-  const setSubsonic = useStore((state) => state.setSubsonic);
   const library = useStore((state) => state.library);
   const playlists = useStore((state) => state.playlists);
   const player = useStore((state) => state.player);
   const setShowEqualizer = useStore((state) => state.setShowEqualizer);
   const notify = useStore((state) => state.notify);
-
-  const [url, setUrl] = useState(subsonic.url);
-  const [username, setUsername] = useState(subsonic.username);
-  const [password, setPassword] = useState(subsonic.password);
-  const [pinging, setPinging] = useState(false);
-  const [pingResult, setPingResult] = useState<{ ok: boolean; message: string } | null>(null);
 
   const [health, setHealth] = useState<HealthResponse | null>(null);
   const [healthError, setHealthError] = useState<string | null>(null);
@@ -93,45 +82,6 @@ export function SettingsView() {
     void refreshHealth();
     void refreshStats();
   }, [refreshHealth, refreshStats]);
-
-  // Keep form in sync if another part of the app updates the config.
-  useEffect(() => {
-    setUrl(subsonic.url);
-    setUsername(subsonic.username);
-    setPassword(subsonic.password);
-  }, [subsonic.url, subsonic.username, subsonic.password]);
-
-  const config = { url: url.trim(), username: username.trim(), password };
-
-  const handleTestSubsonic = async () => {
-    setPingResult(null);
-    if (!isSubsonicConfigured(config)) {
-      setPingResult({ ok: false, message: 'Fill in the server URL, username and password first.' });
-      return;
-    }
-    setPinging(true);
-    try {
-      const result = await pingSubsonic(config);
-      setPingResult({
-        ok: true,
-        message: `Connected to ${result.type || 'Subsonic'} ${result.serverVersion || ''} (API ${result.apiVersion || 'n/a'}).`,
-      });
-    } catch (error) {
-      setPingResult({ ok: false, message: getErrorMessage(error) });
-    } finally {
-      setPinging(false);
-    }
-  };
-
-  const handleSaveSubsonic = (event: FormEvent) => {
-    event.preventDefault();
-    if (url.trim() && !/^https?:\/\//i.test(url.trim())) {
-      notify('The Subsonic URL must start with http:// or https://', 'error');
-      return;
-    }
-    setSubsonic(config);
-    notify(url.trim() ? 'Subsonic connection saved.' : 'Subsonic connection cleared.', 'success');
-  };
 
   const handleClearAudio = async () => {
     if (!window.confirm('Remove all downloaded/imported audio stored in this browser? Library entries remain, but local files would need to be re-imported.')) {
@@ -262,109 +212,6 @@ export function SettingsView() {
           </div>
         </SectionCard>
 
-        {/* ===== Subsonic ===== */}
-        <SectionCard className="xl:col-span-2">
-          <div className="mb-1 flex items-center gap-2.5">
-            <Server size={18} className="text-[var(--accent)]" />
-            <h2 className="text-base font-bold">Subsonic / Navidrome server</h2>
-          </div>
-          <p className="mb-4 text-sm leading-relaxed text-[var(--text-muted)]">
-            Stream your own music server. Credentials are used by the local Obsidian API server to compute
-            Subsonic token authentication and are saved only in this browser&apos;s IndexedDB.
-          </p>
-          <form onSubmit={handleSaveSubsonic} className="flex flex-col gap-3">
-            <div className="grid gap-3 md:grid-cols-3">
-              <div className="md:col-span-3">
-                <label className="label" htmlFor="subsonic-url">
-                  Server URL
-                </label>
-                <input
-                  id="subsonic-url"
-                  className="input"
-                  value={url}
-                  onChange={(event) => setUrl(event.target.value)}
-                  placeholder="https://music.example.com  or  http://192.168.1.20:4533"
-                  inputMode="url"
-                  autoComplete="off"
-                  spellCheck={false}
-                />
-              </div>
-              <div>
-                <label className="label" htmlFor="subsonic-user">
-                  Username
-                </label>
-                <input
-                  id="subsonic-user"
-                  className="input"
-                  value={username}
-                  onChange={(event) => setUsername(event.target.value)}
-                  placeholder="your username"
-                  autoComplete="username"
-                  spellCheck={false}
-                />
-              </div>
-              <div className="md:col-span-2">
-                <label className="label" htmlFor="subsonic-pass">
-                  Password
-                </label>
-                <input
-                  id="subsonic-pass"
-                  className="input"
-                  type="password"
-                  value={password}
-                  onChange={(event) => setPassword(event.target.value)}
-                  placeholder="your password"
-                  autoComplete="current-password"
-                />
-              </div>
-            </div>
-
-            {pingResult ? (
-              <p
-                className={cx(
-                  'flex items-start gap-2 rounded-xl border px-3 py-2.5 text-xs leading-relaxed',
-                  pingResult.ok
-                    ? 'border-emerald-400/25 bg-emerald-400/10 text-emerald-100'
-                    : 'border-red-400/25 bg-red-400/10 text-red-200',
-                )}
-              >
-                {pingResult.ok ? (
-                  <Check size={14} className="mt-0.5 flex-shrink-0" />
-                ) : (
-                  <CircleAlert size={14} className="mt-0.5 flex-shrink-0" />
-                )}
-                {pingResult.message}
-              </p>
-            ) : null}
-
-            <div className="flex flex-wrap gap-2">
-              <button type="button" className="btn" onClick={() => void handleTestSubsonic()} disabled={pinging}>
-                {pinging ? <Loader2 size={15} className="animate-spin" /> : <Wifi size={15} />}
-                Test connection
-              </button>
-              <button type="submit" className="btn btn-primary">
-                Save connection
-              </button>
-              {subsonic.url || url || username || password ? (
-                <button
-                  type="button"
-                  className="btn btn-ghost"
-                  onClick={() => {
-                    setUrl('');
-                    setUsername('');
-                    setPassword('');
-                    setPingResult(null);
-                    setSubsonic({ url: '', username: '', password: '' });
-                    notify('Subsonic connection cleared.', 'info');
-                  }}
-                >
-                  Clear
-                </button>
-              ) : null}
-            </div>
-          </form>
-        </SectionCard>
-
         {/* ===== Server status ===== */}
         <SectionCard>
           <div className="mb-4 flex items-center gap-2.5">
@@ -398,15 +245,21 @@ export function SettingsView() {
                 <span className="font-semibold">{health.version}</span>
               </div>
               <div className="flex items-center justify-between gap-3 rounded-xl bg-[var(--surface-2)] px-3 py-2.5">
-                <span className="text-[var(--text-muted)]">Jamendo module</span>
+                <span className="text-[var(--text-muted)]">Audiomack</span>
                 <span className="text-right text-xs font-semibold text-emerald-300">
-                  {health.services.jamendo ? 'Official API + built-in catalog' : 'Built-in real catalog (no key needed)'}
+                  {health.services.audiomack ? 'Public signed streams ready' : 'Available'}
                 </span>
               </div>
               <div className="flex items-center justify-between gap-3 rounded-xl bg-[var(--surface-2)] px-3 py-2.5">
                 <span className="text-[var(--text-muted)]">SoundCloud Underground</span>
                 <span className="text-right text-xs font-semibold text-emerald-300">
                   {health.services.soundcloud ? 'Public web catalog ready' : 'Available'}
+                </span>
+              </div>
+              <div className="flex items-center justify-between gap-3 rounded-xl bg-[var(--surface-2)] px-3 py-2.5">
+                <span className="text-[var(--text-muted)]">YouTube &amp; Metadata</span>
+                <span className="text-right text-xs font-semibold text-emerald-300">
+                  {health.services.youtube ? 'Video search + iTunes metadata ready' : 'Available'}
                 </span>
               </div>
               <div className="flex items-center justify-between gap-3 rounded-xl bg-[var(--surface-2)] px-3 py-2.5">
@@ -505,10 +358,10 @@ export function SettingsView() {
               <Disc3 size={16} className="mt-0.5 flex-shrink-0 text-[var(--accent)]" />
               <p>
                 <span className="font-semibold text-[var(--text)]">Legal sources only:</span> local files,
-                Jamendo Creative Commons, SoundCloud Underground public streams, Internet Archive, your
-                own Subsonic/Navidrome server, LRCLIB lyrics and user-supplied Spotify export matching.
-                Tagged downloads embed ID3v2.3 metadata and cover art via the API server. No DRM or
-                paywall bypassing.
+                SoundCloud and Audiomack public streams, YouTube Music video playback and search, LRCLIB
+                lyrics and user-supplied Spotify export matching across SoundCloud, Audiomack and YouTube.
+                Tagged downloads embed ID3v2.3 metadata, cover art and lyrics via the API server. No DRM
+                or paywall bypassing.
               </p>
             </div>
             <div className="flex gap-2.5">

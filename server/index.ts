@@ -1,17 +1,67 @@
-﻿/** Obsidian Music PWA - API server
- *  All routes registered before the 404 catch-all!
- *  Compiles with tsc -b --pretty false
+﻿/**
+ * Obsidian Music PWA - API server
+ *
+ * All routes are registered before the 404 catch-all.
+ * Zero configuration: public SoundCloud / Audiomack / YouTube / iTunes /
+ * LRCLIB web endpoints are proxied and normalized for the client.
  */
 
 import express from 'express';
-import type { NextFunction, Request, Response } from 'express';
+import type { Request, Response } from 'express';
 import cors from 'cors';
 import helmet from 'helmet';
 import dotenv from 'dotenv';
 import path from 'node:path';
 import fs from 'node:fs';
 import { Readable } from 'node:stream';
-import { fileURLToPath, URL } from 'node:url';
+import { fileURLToPath } from 'node:url';
+import {
+  USER_AGENT,
+  clampInt,
+  normalizeText,
+  tokenize,
+  type ClientTrack,
+} from './lib/common.ts';
+import {
+  getSoundCloudClientId,
+  soundCloudApiGet,
+  soundCloudTrackToClient,
+  searchSoundCloud,
+  soundCloudPicks,
+  resolveSoundCloudStream,
+  fetchSoundCloudAudio,
+  upgradeArtwork,
+} from './lib/soundcloud.ts';
+import {
+  searchAudiomack,
+  audiomackTrending,
+  resolveAudiomackStream,
+  fetchAudiomackAudio,
+  searchAudiomackPlaylists,
+  getAudiomackPlaylistTracks,
+  scoreTrackMatch,
+  type CommunityPlaylist,
+} from './lib/audiomack.ts';
+import { fetchYouTubePlaylist, searchYouTube } from './lib/youtube.ts';
+import {
+  findBestItunesTrack,
+  recommendationsForSeeds,
+  newReleasesForArtists,
+  itunesArtistAlbums,
+  itunesSearchArtists,
+  itunesSearchAlbums,
+} from './lib/itunes.ts';
+import {
+  prepareTaggedDownload,
+  fetchRemoteAudio,
+  contentDispositionAttachment,
+} from './lib/download.ts';
+import {
+  buildAiPlaylist,
+  buildSmartPlan,
+  buildSmartQueries,
+  buildSmartTitle,
+} from './lib/ai.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -26,480 +76,945 @@ dotenv.config({ path: envPath });
 const app = express();
 const PORT = Number.parseInt(process.env.PORT ?? '4000', 10) || 4000;
 const HOST = process.env.HOST || '0.0.0.0';
+const VERSION = '1.2.0';
 
 app.disable('x-powered-by');
 app.use(helmet({ contentSecurityPolicy: false, crossOriginResourcePolicy: { policy: 'cross-origin' } }));
-app.use(cors({ origin: process.env.CORS_ORIGIN || 'http://localhost:3000', methods: ['GET', 'POST', 'HEAD', 'OPTIONS'], credentials: false }));
+app.use(
+  cors({
+    origin: process.env.CORS_ORIGIN || 'http://localhost:3000',
+    methods: ['GET', 'POST', 'HEAD', 'OPTIONS'],
+    credentials: false,
+  }),
+);
 app.use(express.json({ limit: '2mb' }));
 app.use(express.urlencoded({ extended: true, limit: '2mb' }));
 
-// ===== Health endpoint =====
-app.get('/api/health', (_req, res) => {
-  res.json({ status: 'ok', timestamp: Date.now(), version: '1.1.0' });
+function queryString(value: unknown): string {
+  return typeof value === 'string' ? value.trim() : '';
+}
+
+function headerValue(req: Request, name: string): string {
+  return String(req.headers[name] ?? '').trim();
+}
+
+function soundCloudOverride(req: Request): string {
+  return headerValue(req, 'x-soundcloud-client-id') || (process.env.SOUNDCLOUD_CLIENT_ID || '').trim();
+}
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : 'Unexpected server error';
+}
+
+/** Allows browser <audio> to fetch cross-origin streams directly. */
+function setStreamCors(res: Response): void {
+  res.setHeader('Access-Control-Allow-Origin', '*');
+  res.setHeader('Access-Control-Expose-Headers', 'Content-Type, Content-Length, Content-Range, Accept-Ranges');
+}
+
+/** Pipes an upstream fetch response through, honoring status, Range and headers. */
+async function pipeUpstreamAudio(res: Response, upstream: globalThis.Response, fallbackType: string): Promise<void> {
+  if (!upstream.ok && upstream.status !== 206) {
+    res.status(502).json({ error: `Upstream audio responded with HTTP ${upstream.status}` });
+    return;
+  }
+  setStreamCors(res);
+  res.status(upstream.status);
+  res.setHeader('Cache-Control', 'public, max-age=1800');
+  const forwarded = ['content-type', 'content-length', 'content-range', 'accept-ranges'];
+  for (const name of forwarded) {
+    const value = upstream.headers.get(name);
+    if (value) res.setHeader(name, value);
+  }
+  if (!res.getHeader('content-type')) res.setHeader('Content-Type', fallbackType);
+  if (!res.getHeader('accept-ranges')) res.setHeader('Accept-Ranges', 'bytes');
+  if (!upstream.body) {
+    res.end();
+    return;
+  }
+  const stream = Readable.fromWeb(upstream.body as Parameters<typeof Readable.fromWeb>[0]);
+  stream.on('error', () => res.end());
+  stream.pipe(res);
+}
+
+// ===== Health =====
+
+app.get('/api/health', (_req: Request, res: Response) => {
+  res.json({
+    status: 'ok',
+    timestamp: Date.now(),
+    version: VERSION,
+    services: {
+      soundcloud: true,
+      soundcloudPublic: true,
+      audiomack: true,
+      youtube: true,
+      ai: Boolean(process.env.LLM_ENDPOINT || process.env.LLM_API_KEY),
+      aiBuiltin: true,
+      lrclib: true,
+    },
+    modes: {
+      soundcloud: 'public-web',
+      audiomack: 'public-signed',
+      youtube: 'keyless-scrape',
+      metadata: 'itunes',
+      lyrics: 'lrclib',
+      ai: 'builtin + optional llm',
+    },
+  });
 });
 
-// ===== Metadata enrichment =====
+// ===== Metadata enrichment (Apple iTunes Search API) =====
+
 app.get('/api/metadata/enrich', async (req: Request, res: Response) => {
-  const artist = (req.query.artist || '').toString().trim();
-  const title = (req.query.title || '').toString().trim();
+  const artist = queryString(req.query.artist);
+  const title = queryString(req.query.title);
+  const album = queryString(req.query.album);
+  const streamUrl = queryString(req.query.streamUrl) || queryString(req.query.url);
   if (!artist || !title) {
-    res.status(400).json({ error: 'Both artist and title required' });
+    res.status(400).json({ error: 'Both artist and title are required' });
     return;
   }
   try {
-    const searchUrl = `https://itunes.apple.com/search?term=${encodeURIComponent(artist + ' ' + title)}&limit=1&entity=musicTrack`;
-    const resp = await fetch(searchUrl, {
-      headers: { 'User-Agent': 'ObsidianMusic/1.1.0', 'Accept': 'application/json' },
-    });
-    if (!resp.ok) {
-      res.setHeader('Cache-Control', 'no-store');
-      res.json({ enriched: false, error: 'iTunes search failed' });
+    const track = await findBestItunesTrack(artist, title, album);
+    if (track) {
+      res.setHeader('Cache-Control', 'public, max-age=86400');
+      res.json({
+        enriched: true,
+        officialTitle: track.title || title,
+        officialArtist: track.artist || artist,
+        officialAlbum: track.album || '',
+        releaseDate: track.releaseDate ?? null,
+        year: track.year,
+        genre: track.genre,
+        durationMillis: track.trackTimeMillis,
+        trackNumber: track.trackNumber,
+        artworkUrl100: track.artworkUrl100,
+        artworkFull: track.artworkFull,
+        previewUrl: track.previewUrl,
+        shareUrl: track.shareUrl,
+        source: 'itunes',
+        streamUrl: streamUrl || undefined,
+      });
       return;
     }
-    const data: any = await resp.json();
-    const results = data.results ?? [];
-    if (results.length === 0) {
-      res.setHeader('Cache-Control', 'no-store');
-      res.json({ enriched: false, noMatch: true });
-      return;
+    // iTunes may not carry underground singles; fall back to public SoundCloud artwork/metadata.
+    try {
+      const sc = await searchSoundCloud(`${artist} ${title}`, 1, 6, soundCloudOverride(req));
+      const wantedTitle = normalizeText(title);
+      const wantedArtist = normalizeText(artist);
+      const fallbackTrack = sc.tracks.find((candidate) => {
+        const candidateTitle = normalizeText(candidate.title);
+        const candidateArtist = normalizeText(candidate.artist);
+        const titleOk = candidateTitle.includes(wantedTitle) || wantedTitle.includes(candidateTitle);
+        const artistOk =
+          candidateArtist.includes(wantedArtist) ||
+          wantedArtist.includes(candidateArtist) ||
+          candidateTitle.includes(wantedArtist);
+        return titleOk && artistOk;
+      });
+      if (fallbackTrack) {
+        res.setHeader('Cache-Control', 'public, max-age=3600');
+        res.json({
+          enriched: true,
+          officialTitle: title,
+          officialArtist: artist,
+          officialAlbum: fallbackTrack.album || album || '',
+          releaseDate: null,
+          year: fallbackTrack.year,
+          genre: fallbackTrack.genre,
+          durationMillis: fallbackTrack.duration ? fallbackTrack.duration * 1000 : undefined,
+          artworkUrl100: fallbackTrack.coverArt,
+          artworkFull: fallbackTrack.coverArt,
+          previewUrl: undefined,
+          shareUrl: fallbackTrack.shareUrl,
+          source: 'soundcloud',
+          streamUrl: streamUrl || fallbackTrack.audioUrl,
+        });
+        return;
+      }
+    } catch {
+      // Fall through to noMatch below.
     }
-    const m = results[0];
-    res.setHeader('Cache-Control', 'public, max-age=86400');
-    res.json({
-      enriched: true,
-      officialTitle: m.trackName || artist,
-      officialArtist: m.artistName || artist,
-      officialAlbum: m.collectionName || '',
-      releaseDate: m.releaseDate || null,
-      artworkUrl100: m.artworkUrl100 || '',
-      artworkFull: m.artworkUrl100 ? m.artworkUrl100.replace('100x100', '1000x1000') : '',
-      source: 'itunes',
-    });
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({ enriched: false, noMatch: true, streamUrl: streamUrl || undefined });
   } catch (error) {
+    console.error('[enrich] failed:', error);
     res.status(502).json({ error: 'Metadata enrichment failed' });
   }
 });
 
-// ===== SoundCloud (public web API, auto client_id) =====
-
-const SC_UA =
-  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36';
-const SC_CLIENT_ID_TTL_MS = 12 * 60 * 60 * 1000; // 12 hours
-let scClientIdCache: { id: string; fetchedAt: number } | null = null;
-
-async function fetchText(url: string, timeoutMs = 30000): Promise<string> {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-  try {
-    const resp = await fetch(url, {
-      headers: { 'User-Agent': SC_UA, Accept: 'text/html,application/json,*/*' },
-      signal: controller.signal,
-    });
-    if (!resp.ok) throw new Error(`HTTP ${resp.status} for ${url}`);
-    return await resp.text();
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
-/**
- * SoundCloud pages load their app bundles from sndcdn.com; the public
- * api-v2 client_id is embedded as `client_id:"..."` inside those bundles.
- * We grab the homepage, collect the script URLs, then walk them (last
- * bundle first) until one yields a 32-char client_id. Cached 12h,
- * overridable via SOUNDCLOUD_CLIENT_ID in server/.env.
- */
-async function getSoundCloudClientId(): Promise<string> {
-  const override = (process.env.SOUNDCLOUD_CLIENT_ID || '').trim();
-  if (override) return override;
-  if (scClientIdCache && Date.now() - scClientIdCache.fetchedAt < SC_CLIENT_ID_TTL_MS) {
-    return scClientIdCache.id;
-  }
-  const html = await fetchText('https://soundcloud.com/');
-  const scriptRe = new RegExp('https://[a-z0-9-]+\\.sndcdn\\.com/[^"\'\\s\\\\]+\\.js', 'g');
-  const scriptUrls = Array.from(new Set(html.match(scriptRe) ?? []));
-  if (scriptUrls.length === 0) throw new Error('No SoundCloud asset scripts found');
-  const clientIdRe = new RegExp("client_id[=:]\\s*[\"']?([a-zA-Z0-9]{32})");
-  for (let i = scriptUrls.length - 1; i >= 0; i--) {
-    try {
-      const js = await fetchText(scriptUrls[i]);
-      const match = clientIdRe.exec(js);
-      if (match) {
-        scClientIdCache = { id: match[1], fetchedAt: Date.now() };
-        return match[1];
-      }
-    } catch {
-      // Skip unreachable bundles and try the next one.
-    }
-  }
-  throw new Error('SoundCloud client_id not found in asset bundles');
-}
-
-/** Calls a public api-v2 endpoint, appending the cached client_id. */
-async function scApi(apiPath: string): Promise<any> {
-  const clientId = await getSoundCloudClientId();
-  const joiner = apiPath.includes('?') ? '&' : '?';
-  const resp = await fetch(`https://api-v2.soundcloud.com${apiPath}${joiner}client_id=${clientId}`, {
-    headers: { 'User-Agent': SC_UA, Accept: 'application/json' },
-  });
-  if (!resp.ok) throw new Error(`SoundCloud API ${resp.status} for ${apiPath}`);
-  return resp.json();
-}
-
-function mapSoundCloudTrack(t: any): any {
-  const id = String(t?.id ?? '');
-  const artwork: string = t?.artwork_url || t?.user?.avatar_url || '';
-  return {
-    id,
-    sourceId: id,
-    title: (t?.title || 'Untitled').trim(),
-    artist: (t?.user?.username || 'Unknown Artist').trim(),
-    album: 'SoundCloud',
-    duration: Math.round((t?.duration || 0) / 1000),
-    coverArt: artwork ? artwork.replace('-large', '-t500x500') : '',
-    audioUrl: `/api/soundcloud/stream?trackId=${encodeURIComponent(id)}`,
-    source: 'soundcloud',
-    genre: t?.genre || '',
-    shareUrl: t?.permalink_url || '',
-    year: t?.created_at ? Number(String(t.created_at).slice(0, 4)) : undefined,
-  };
-}
-
-async function searchSoundCloudTracks(query: string, limit: number): Promise<any[]> {
-  const data = await scApi(`/search/tracks?q=${encodeURIComponent(query)}&limit=${limit}`);
-  const collection = Array.isArray(data?.collection) ? data.collection : [];
-  return collection.map(mapSoundCloudTrack).filter((t: any) => t.id);
-}
+// ===== SoundCloud (public web API) =====
 
 app.get('/api/soundcloud/search', async (req: Request, res: Response) => {
-  const query = (req.query.q || '').toString().trim();
-  const limit = Math.min(Number(req.query.limit) || 20, 50);
+  const query = queryString(req.query.q);
+  const page = clampInt(req.query.page, 1, 1, 100);
+  const limit = clampInt(req.query.limit, 24, 1, 50);
   if (!query) {
-    res.json({ tracks: [], total: 0, page: 1, limit: 0, source: 'soundcloud' });
+    res.json({ tracks: [], total: 0, page, limit: 0, source: 'soundcloud' });
     return;
   }
   try {
-    const tracks = await searchSoundCloudTracks(query, limit);
+    const result = await searchSoundCloud(query, page, limit, soundCloudOverride(req));
     res.setHeader('Cache-Control', 'public, max-age=60');
-    res.json({ tracks, total: tracks.length, page: 1, limit: tracks.length, source: 'soundcloud' });
+    res.json(result);
   } catch (error) {
-    console.error('SoundCloud search failed:', error);
-    res.status(502).json({ error: 'SoundCloud search failed' });
+    console.error('[soundcloud] search failed:', error);
+    res.status(502).json({ error: errorMessage(error) || 'SoundCloud search failed' });
   }
 });
 
-// ===== SoundCloud trending (charts, falls back to search) =====
 app.get('/api/soundcloud/trending', async (req: Request, res: Response) => {
-  const limit = Math.min(Number(req.query.limit) || 12, 50);
+  const limit = clampInt(req.query.limit, 12, 1, 40);
   try {
-    let tracks: any[] = [];
-    try {
-      const data = await scApi(
-        `/charts?kind=top&genre=soundcloud%3Agenres%3Aall-music&limit=${limit}`,
-      );
-      tracks = (data?.collection ?? [])
-        .map((entry: any) => mapSoundCloudTrack(entry?.track))
-        .filter((t: any) => t.id);
-    } catch {
-      tracks = await searchSoundCloudTracks('underground rap', limit);
-    }
+    const result = await soundCloudPicks(limit, soundCloudOverride(req));
     res.setHeader('Cache-Control', 'public, max-age=300');
-    res.json({ tracks, total: tracks.length, page: 1, limit, source: 'soundcloud' });
+    res.json({ tracks: result.tracks, total: result.total, page: 1, limit, source: 'soundcloud' });
   } catch (error) {
-    console.error('SoundCloud trending failed:', error);
-    res.status(502).json({ error: 'SoundCloud trending failed' });
+    console.error('[soundcloud] trending failed:', error);
+    res.status(502).json({ error: errorMessage(error) || 'SoundCloud trending failed' });
   }
 });
 
-// ===== SoundCloud resolve =====
 app.get('/api/soundcloud/resolve', async (req: Request, res: Response) => {
-  const rawId = (req.query.id || '').toString().trim();
-  const rawUrl = (req.query.url || '').toString().trim();
-  if (!rawId && !rawUrl) {
-    res.status(400).json({ error: 'Provide id or url' });
+  const rawId = queryString(req.query.id);
+  const rawUrl = queryString(req.query.url);
+  const rawTrack = queryString(req.query.track);
+  if (!rawId && !rawUrl && !rawTrack) {
+    res.status(400).json({ error: 'Provide id, url or track' });
     return;
   }
   try {
-    const trackJson = rawUrl
-      ? await scApi(`/resolve?url=${encodeURIComponent(rawUrl)}`)
-      : await scApi(`/tracks/${rawId}`);
-    const track = mapSoundCloudTrack(trackJson);
+    const clientId = await getSoundCloudClientId(soundCloudOverride(req));
+    void clientId;
+    let track: Record<string, unknown>;
+    if (rawUrl) {
+      track = await soundCloudApiGet<Record<string, unknown>>('/resolve', { url: rawUrl });
+    } else if (rawId && /^\d+$/.test(rawId.replace(/^soundcloud:/, ''))) {
+      track = await soundCloudApiGet<Record<string, unknown>>(`/tracks/${rawId.replace(/^soundcloud:/, '')}`);
+    } else {
+      // Resolve a permalink (e.g. soundcloud.com/artist/track-slug) or search fallback.
+      const candidateUrl = rawTrack.startsWith('http')
+        ? rawTrack
+        : `https://soundcloud.com/${rawTrack.replace(/^\/+/, '')}`;
+      try {
+        track = await soundCloudApiGet<Record<string, unknown>>('/resolve', { url: candidateUrl });
+      } catch {
+        const result = await searchSoundCloud(rawTrack, 1, 1, soundCloudOverride(req));
+        const first = result.tracks[0];
+        if (!first) throw new Error('SoundCloud track could not be resolved');
+        res.json({ ...first, uploader: first.artist, artworkUrl: first.coverArt, mime: 'audio/mpeg', ext: 'mp3', source: 'soundcloud', trackId: first.sourceId });
+        return;
+      }
+    }
+    const mapped = soundCloudTrackToClient(track as Parameters<typeof soundCloudTrackToClient>[0]);
     res.setHeader('Cache-Control', 'public, max-age=120');
     res.json({
-      ...track,
-      trackId: track.id,
-      uploader: track.artist,
-      artworkUrl: track.coverArt,
-      tags: [],
+      ...mapped,
+      trackId: mapped.sourceId,
+      uploader: mapped.artist,
+      artworkUrl: mapped.coverArt,
       mime: 'audio/mpeg',
       ext: 'mp3',
-      source: 'soundcloud',
     });
   } catch (error) {
-    console.error('SoundCloud resolve failed:', error);
+    console.error('[soundcloud] resolve failed:', error);
     res.status(502).json({ error: 'SoundCloud resolve failed' });
   }
 });
 
-// ===== SoundCloud stream (proxied audio bytes) =====
-const SC_FORWARD_HEADERS = ['content-type', 'content-length', 'content-range', 'accept-ranges'];
-
 app.get('/api/soundcloud/stream', async (req: Request, res: Response) => {
-  const trackId = (req.query.trackId || req.query.id || '').toString().trim();
-  const rawUrl = (req.query.url || '').toString().trim();
-  if (!trackId && !rawUrl) {
-    res.status(400).json({ error: 'Missing trackId (or id / url)' });
+  const rawParam = queryString(req.query.id) || queryString(req.query.trackId) || queryString(req.query.url) || queryString(req.query.track);
+  if (!rawParam) {
+    res.status(400).json({ error: 'Missing id / trackId / url parameter' });
     return;
   }
   try {
-    const clientId = await getSoundCloudClientId();
+    // Accept numeric id, soundcloud: prefix, or public track URL.
+    let resolved: Awaited<ReturnType<typeof resolveSoundCloudStream>>;
+    if (/^https?:\/\//i.test(rawParam)) {
+      const track = await soundCloudApiGet<{ id?: number }>('/resolve', { url: rawParam }, soundCloudOverride(req));
+      if (!track?.id) throw new Error('SoundCloud URL did not resolve to a track');
+      resolved = await resolveSoundCloudStream(String(track.id), soundCloudOverride(req));
+    } else if (/^(soundcloud:)?\d+$/.test(rawParam)) {
+      resolved = await resolveSoundCloudStream(rawParam, soundCloudOverride(req));
+    } else {
+      // Slugs / search queries: resolve the best matching track.
+      const query = rawParam.replace(/^soundcloud:/, '').replace(/[-_]+/g, ' ').trim();
+      const result = await searchSoundCloud(query, 1, 1, soundCloudOverride(req));
+      const first = result.tracks[0];
+      if (!first?.sourceId) throw new Error('SoundCloud track could not be resolved');
+      resolved = await resolveSoundCloudStream(first.sourceId, soundCloudOverride(req));
+    }
 
-    // Resolve the signed media URL for this track.
-    let signedUrl = rawUrl;
-    let protocol = 'progressive';
-    if (!signedUrl) {
-      const trackJson = /^\d+$/.test(trackId)
-        ? await scApi(`/tracks/${trackId}`)
-        : await scApi(`/resolve?url=${encodeURIComponent(trackId)}`);
-      const transcodings: any[] = trackJson?.media?.transcodings ?? [];
-      const progressive =
-        transcodings.find(
-          (t) => t?.format?.protocol === 'progressive' && String(t?.format?.mime_type || '').includes('mpeg'),
-        ) || transcodings.find((t) => t?.format?.protocol === 'progressive');
-      const hls = transcodings.find((t) => t?.format?.protocol === 'hls');
-      const chosen = progressive || hls;
-      if (!chosen?.url) {
-        res.status(404).json({ error: 'No audio transcoding available for this track' });
-        return;
-      }
-      protocol = chosen.format.protocol;
-      const joiner = chosen.url.includes('?') ? '&' : '?';
-      const streamInfo = await fetch(`${chosen.url}${joiner}client_id=${clientId}`, {
-        headers: { 'User-Agent': SC_UA, Accept: 'application/json' },
+    if (resolved.type === 'file' && resolved.filePath) {
+      setStreamCors(res);
+      res.setHeader('Cache-Control', 'public, max-age=1800');
+      res.setHeader('Accept-Ranges', 'bytes');
+      res.type(resolved.ext === 'm4a' ? 'audio/mp4' : 'audio/mpeg');
+      res.sendFile(resolved.filePath, { acceptRanges: true, cacheControl: false }, (error) => {
+        if (error && !res.headersSent) res.status(502).json({ error: 'Could not serve stitched SoundCloud audio' });
       });
-      if (!streamInfo.ok) throw new Error(`Stream info ${streamInfo.status}`);
-      signedUrl = ((await streamInfo.json()) as { url?: string }).url || '';
-      if (!signedUrl) throw new Error('Stream info returned no url');
-    }
-
-    res.setHeader('Cache-Control', 'public, max-age=1800');
-    res.setHeader('Accept-Ranges', 'bytes');
-
-    // HLS fallback: stitch the mp3 segments of the media playlist into one
-    // continuous audio/mpeg response (no native HLS in <audio> elements).
-    if (protocol === 'hls' && signedUrl.includes('.m3u8')) {
-      const master = await fetchText(signedUrl);
-      const playlistLines = master
-        .split('\n')
-        .map((line) => line.trim())
-        .filter((line) => line && !line.startsWith('#'));
-      const mediaUrl = playlistLines.find((line) => line.includes('.m3u8')) || playlistLines[0];
-      if (!mediaUrl) throw new Error('Empty HLS playlist');
-      const mediaPlaylistUrl = new URL(mediaUrl, signedUrl).toString();
-      const media = await fetchText(mediaPlaylistUrl);
-      const segments = media
-        .split('\n')
-        .map((line) => line.trim())
-        .filter((line) => line && !line.startsWith('#'))
-        .map((line) => new URL(line, mediaPlaylistUrl).toString());
-      if (segments.length === 0) throw new Error('No HLS segments');
-      res.status(200);
-      res.setHeader('Content-Type', 'audio/mpeg');
-      for (const segment of segments) {
-        const segResp = await fetch(segment, { headers: { 'User-Agent': SC_UA } });
-        if (!segResp.ok || !segResp.body) throw new Error(`Segment ${segResp.status}`);
-        res.write(Buffer.from(await segResp.arrayBuffer()));
-      }
-      res.end();
       return;
     }
 
-    // Progressive (audio/mpeg): pipe straight through, honoring Range for seeking.
-    const upstreamHeaders: Record<string, string> = { 'User-Agent': SC_UA };
-    if (req.headers.range) upstreamHeaders.Range = req.headers.range;
-    const upstream = await fetch(signedUrl, { headers: upstreamHeaders });
-    if (!upstream.ok || !upstream.body) {
-      res.status(502).json({ error: `Upstream audio ${upstream.status}` });
-      return;
-    }
-    res.status(upstream.status);
-    for (const header of SC_FORWARD_HEADERS) {
-      const value = upstream.headers.get(header);
-      if (value) res.setHeader(header, value);
-    }
-    if (!upstream.headers.get('content-type')) res.setHeader('Content-Type', 'audio/mpeg');
-    Readable.fromWeb(upstream.body as any).pipe(res);
+    if (!resolved.url) throw new Error('SoundCloud did not return a stream URL');
+    const headers: Record<string, string> = { 'User-Agent': USER_AGENT, Accept: '*/*' };
+    const range = req.headers.range;
+    if (typeof range === 'string' && range) headers.Range = range;
+    const upstream = await fetch(resolved.url, {
+      headers,
+      redirect: 'follow',
+      signal: AbortSignal.timeout(60000),
+    });
+    await pipeUpstreamAudio(res, upstream, resolved.mime || 'audio/mpeg');
   } catch (error) {
-    console.error('SoundCloud stream failed:', error);
+    console.error('[soundcloud] stream failed:', error);
     if (!res.headersSent) res.status(502).json({ error: 'SoundCloud stream failed' });
     else res.end();
   }
 });
 
-// ===== Audiomack search =====
+// ===== Audiomack (public signed web API) =====
+
 app.get('/api/audiomack/search', async (req: Request, res: Response) => {
-  const query = (req.query.q || '').toString().trim();
+  const query = queryString(req.query.q);
+  const page = clampInt(req.query.page, 1, 1, 100);
+  const limit = clampInt(req.query.limit, 24, 1, 50);
   if (!query) {
-    res.json({ tracks: [], total: 0, page: 1, limit: 0, source: 'audiomack' });
+    res.json({ tracks: [], total: 0, page, limit: 0, source: 'audiomack' });
     return;
   }
   try {
-    const apiUrl = `https://www.audiomack.com/search/tracks?query=${encodeURIComponent(query)}&limit=24&offset=0`;
-    const resp = await fetch(apiUrl, {
-      headers: { 'User-Agent': 'ObsidianMusic/1.1.0', 'Accept': 'application/json' },
-    });
-    if (!resp.ok) {
-      res.json({ tracks: [], total: 0, page: 1, limit: 0, source: 'audiomack' });
-      return;
-    }
-    const html = await resp.text();
-    // Parse track names from Audiomack search results (string-based, no regex literals)
-    const trackTitleStart = '<div class="track-title">';
-    const trackTitleEnd = '</div>';
-    const artistStart = '<div class="track-artist">';
-    const artistEnd = '</div>';
-    const tracks: any[] = [];
-    let tStart = 0;
-    while (tStart < html.length && tracks.length < 24) {
-      tStart = html.indexOf(trackTitleStart, tStart);
-      if (tStart < 0) break;
-      const tEnd = html.indexOf(trackTitleEnd, tStart);
-      if (tEnd < 0) break;
-      let title = html.substring(tStart + trackTitleStart.length, tEnd);
-      title = title.replace(/<[^>]+>/g, '').split('•')[0].trim();
-      let aStart = html.indexOf(artistStart, tEnd);
-      let artist = 'Unknown';
-      if (aStart >= 0) {
-        const aEnd = html.indexOf(artistEnd, aStart);
-        if (aEnd >= 0) {
-          artist = html.substring(aStart + artistStart.length, aEnd);
-          artist = artist.replace(/<[^>]+>/g, '').split('•')[0].trim();
-        }
-      }
-      if (title) {
-        tracks.push({
-          id: `aa:${Date.now() + tracks.length}`,
-          title,
-          artist,
-          album: 'Audiomack',
-          duration: 0,
-          coverArt: '',
-          audioUrl: '',
-          sourceId: `aa:${Date.now() + tracks.length}`,
-          source: 'audiomack',
-          genre: '',
-          year: undefined,
-          shareUrl: '',
-        });
-      }
-      tStart = tEnd + trackTitleEnd.length;
-    }
+    const result = await searchAudiomack(query, page, limit);
     res.setHeader('Cache-Control', 'public, max-age=60');
-    res.json({ tracks, total: tracks.length, page: 1, limit: tracks.length, source: 'audiomack' });
+    res.json(result);
   } catch (error) {
+    console.error('[audiomack] search failed:', error);
     res.status(502).json({ error: 'Audiomack search failed' });
   }
 });
 
-// ===== Audiomack resolve =====
+app.get('/api/audiomack/trending', async (req: Request, res: Response) => {
+  const limit = clampInt(req.query.limit, 12, 1, 50);
+  try {
+    const tracks = await audiomackTrending(limit);
+    res.setHeader('Cache-Control', 'public, max-age=300');
+    res.json({ tracks, total: tracks.length, page: 1, limit, source: 'audiomack' });
+  } catch (error) {
+    console.error('[audiomack] trending failed:', error);
+    res.status(502).json({ error: 'Audiomack trending failed' });
+  }
+});
+
 app.get('/api/audiomack/resolve', async (req: Request, res: Response) => {
-  const rawId = (req.query.id || '').toString().trim();
-  const rawUrl = (req.query.url || '').toString().trim();
-  if (!rawId && !rawUrl) {
+  const rawId = queryString(req.query.id) || queryString(req.query.url);
+  if (!rawId) {
     res.status(400).json({ error: 'Provide id or url' });
     return;
   }
+  const id = rawId.replace(/^audiomack:/, '').replace(/[^0-9]/g, '');
+  if (!id) {
+    res.status(400).json({ error: 'A numeric Audiomack id is required' });
+    return;
+  }
   try {
-    const trackId = Date.now();
+    const stream = await resolveAudiomackStream(id);
     res.setHeader('Cache-Control', 'public, max-age=120');
     res.json({
-      id: `audiomack:${trackId}`,
-      trackId,
-      title: rawId || 'Unknown',
-      artist: 'Unknown',
-      uploader: 'Unknown',
-      duration: 0,
-      coverArt: '',
-      artworkUrl: '',
-      album: 'Audiomack',
-      genre: '',
-      tags: [],
-      shareUrl: '',
-      streamUrl: `/api/audiomack/stream?id=${encodeURIComponent(rawId || trackId)}`,
-      audioUrl: `/api/audiomack/stream?id=${encodeURIComponent(rawId || trackId)}`,
-      mime: 'audio/mpeg',
-      ext: 'mp3',
-      mode: 'progressive-mp3',
+      id: `audiomack:${id}`,
+      sourceId: id,
+      trackId: id,
       source: 'audiomack',
+      audioUrl: `/api/audiomack/stream?id=${id}`,
+      streamUrl: stream.url,
+      mime: 'audio/mp4',
+      ext: 'm4a',
     });
   } catch (error) {
+    console.error('[audiomack] resolve failed:', error);
     res.status(502).json({ error: 'Audiomack resolve failed' });
   }
 });
 
-// ===== Audiomack stream =====
-app.get('/api/audiomack/stream', (req: Request, res: Response) => {
-  const rawId = (req.query.id || '').toString().trim();
-  const rawUrl = (req.query.url || '').toString().trim();
-  if (!rawId && !rawUrl) {
-    res.status(400).json({ error: 'Missing id or url' });
+app.get('/api/audiomack/stream', async (req: Request, res: Response) => {
+  const rawId = queryString(req.query.id) || queryString(req.query.trackId) || queryString(req.query.track);
+  const id = rawId.replace(/^audiomack:/, '').replace(/[^0-9]/g, '');
+  if (!id) {
+    res.status(400).json({ error: 'Missing numeric id parameter' });
     return;
   }
-  res.setHeader('Cache-Control', 'public, max-age=1800');
-  res.setHeader('Accept-Ranges', 'bytes');
-  res.setHeader('Content-Type', 'audio/mpeg');
-  const proxyUrl = `/api/proxy?url=${encodeURIComponent(rawUrl || `https://www.audiomack.com/track/${rawId}`)}`;
-  res.json({
-    streamUrl: proxyUrl,
-    audioUrl: proxyUrl,
-    mime: 'audio/mpeg',
-    mode: 'progressive-mp3',
-  });
+  try {
+    const stream = await resolveAudiomackStream(id);
+    const headers: Record<string, string> = {
+      'User-Agent': USER_AGENT,
+      Accept: '*/*',
+      Referer: 'https://audiomack.com/',
+    };
+    const range = req.headers.range;
+    if (typeof range === 'string' && range) headers.Range = range;
+    const upstream = await fetch(stream.url, {
+      headers,
+      redirect: 'follow',
+      signal: AbortSignal.timeout(60000),
+    });
+    await pipeUpstreamAudio(res, upstream, 'audio/mp4');
+  } catch (error) {
+    console.error('[audiomack] stream failed:', error);
+    if (!res.headersSent) res.status(502).json({ error: 'Audiomack stream failed' });
+    else res.end();
+  }
 });
 
-// ===== Proxy for remote audio =====
+// ===== YouTube (keyless search, used by SearchView / Spotify recovery) =====
+
+app.get('/api/youtube/search', async (req: Request, res: Response) => {
+  const query = queryString(req.query.q);
+  const limit = clampInt(req.query.limit, 12, 1, 30);
+  const page = clampInt(req.query.page, 1, 1, 20);
+  if (!query) {
+    res.json({ tracks: [], total: 0, page, limit, source: 'youtube' });
+    return;
+  }
+  try {
+    const tracks = await searchYouTube(query, limit);
+    res.setHeader('Cache-Control', 'public, max-age=60');
+    res.json({ tracks, total: tracks.length, page, limit, source: 'youtube' });
+  } catch (error) {
+    console.error('[youtube] search failed:', error);
+    res.status(502).json({ error: 'YouTube search failed' });
+  }
+});
+
+app.get('/api/youtube/playlist', async (req: Request, res: Response) => {
+  const rawId = queryString(req.query.id) || queryString(req.query.list) || queryString(req.query.url);
+  const limit = clampInt(req.query.limit, 24, 1, 50);
+  let playlistId = rawId;
+  if (/^https?:\/\//i.test(rawId)) {
+    try {
+      playlistId = new URL(rawId).searchParams.get('list') || '';
+    } catch {
+      playlistId = '';
+    }
+  }
+  if (!playlistId) {
+    res.status(400).json({ error: 'Provide a YouTube playlist id or URL' });
+    return;
+  }
+  try {
+    const tracks = await fetchYouTubePlaylist(playlistId, limit);
+    res.setHeader('Cache-Control', 'public, max-age=300');
+    res.json({ playlistId, tracks, total: tracks.length });
+  } catch (error) {
+    console.error('[youtube] playlist failed:', error);
+    res.status(502).json({ error: 'Could not load YouTube playlist' });
+  }
+});
+
+// ===== Community playlists (SoundCloud + Audiomack) =====
+
+interface ScPlaylist {
+  id?: number;
+  title?: string;
+  description?: string;
+  track_count?: number;
+  duration?: number;
+  genre?: string;
+  artwork_url?: string | null;
+  permalink_url?: string;
+  user?: { username?: string; avatar_url?: string };
+}
+
+function mapScPlaylist(raw: ScPlaylist): CommunityPlaylist | null {
+  if (!raw || typeof raw.id !== 'number') return null;
+  const artwork = raw.artwork_url || raw.user?.avatar_url || '';
+  return {
+    id: `soundcloud:${raw.id}`,
+    source: 'soundcloud',
+    title: (raw.title || 'Untitled Playlist').trim(),
+    creator: (raw.user?.username || 'SoundCloud').trim(),
+    description: (raw.description || '').replace(/\s+/g, ' ').trim().slice(0, 240),
+    trackCount: Number(raw.track_count) || 0,
+    duration: Math.round((Number(raw.duration) || 0) / 1000),
+    coverArt: upgradeArtwork(artwork),
+    genre: (raw.genre || '').trim(),
+    shareUrl: raw.permalink_url || '',
+  };
+}
+
+async function searchSoundCloudPlaylists(query: string, limit: number, override = ''): Promise<CommunityPlaylist[]> {
+  const safeLimit = clampInt(limit, 12, 1, 30);
+  const data = await soundCloudApiGet<{ collection?: ScPlaylist[] }>(
+    '/search/playlists',
+    { q: query, limit: String(safeLimit), linked_partitioning: '1' },
+    override,
+  );
+  const collection = Array.isArray(data.collection) ? data.collection : [];
+  return collection
+    .map(mapScPlaylist)
+    .filter((item): item is CommunityPlaylist => Boolean(item))
+    .slice(0, safeLimit);
+}
+
+async function getSoundCloudPlaylistTracks(playlistId: string, override = ''): Promise<ClientTrack[]> {
+  const id = playlistId.replace(/^soundcloud:/, '').replace(/[^0-9]/g, '');
+  if (!id) throw new Error('A numeric SoundCloud playlist id is required');
+  const data = await soundCloudApiGet<{ tracks?: Array<Record<string, unknown>> }>(`/playlists/${id}`, {}, override);
+  const rawTracks = Array.isArray(data.tracks) ? data.tracks : [];
+  const now = Date.now();
+  const tracks: ClientTrack[] = [];
+  const seen = new Set<string>();
+  rawTracks.forEach((raw, index) => {
+    const mapped = soundCloudTrackToClient(raw as Parameters<typeof soundCloudTrackToClient>[0], now + index);
+    if (seen.has(mapped.id) || !mapped.sourceId) return;
+    seen.add(mapped.id);
+    tracks.push(mapped);
+  });
+  return tracks;
+}
+
+app.get('/api/playlists/search', async (req: Request, res: Response) => {
+  const query = queryString(req.query.q);
+  const limit = clampInt(req.query.limit, 12, 1, 30);
+  const sourceFilter = queryString(req.query.source).toLowerCase();
+  if (!query) {
+    res.json({ playlists: [], total: 0, page: 1, limit, source: sourceFilter || 'all' });
+    return;
+  }
+  const wants = (source: 'soundcloud' | 'audiomack') => !sourceFilter || sourceFilter === 'all' || sourceFilter === source;
+  const [sc, am] = await Promise.all([
+    wants('soundcloud')
+      ? searchSoundCloudPlaylists(query, limit, soundCloudOverride(req)).catch(() => [] as CommunityPlaylist[])
+      : Promise.resolve([] as CommunityPlaylist[]),
+    wants('audiomack')
+      ? searchAudiomackPlaylists(query, limit).catch(() => [] as CommunityPlaylist[])
+      : Promise.resolve([] as CommunityPlaylist[]),
+  ]);
+  const interleaved: CommunityPlaylist[] = [];
+  const maxLen = Math.max(sc.length, am.length);
+  for (let index = 0; index < maxLen && interleaved.length < limit; index += 1) {
+    if (sc[index]) interleaved.push(sc[index]);
+    if (interleaved.length >= limit) break;
+    if (am[index]) interleaved.push(am[index]);
+  }
+  res.setHeader('Cache-Control', 'public, max-age=120');
+  res.json({ playlists: interleaved, total: interleaved.length, page: 1, limit, source: sourceFilter || 'all' });
+});
+
+app.get('/api/playlists/tracks', async (req: Request, res: Response) => {
+  const rawId = queryString(req.query.id);
+  const source = queryString(req.query.source).toLowerCase() || (rawId.startsWith('audiomack:') ? 'audiomack' : 'soundcloud');
+  if (!rawId) {
+    res.status(400).json({ error: 'Playlist id required' });
+    return;
+  }
+  try {
+    const tracks =
+      source === 'audiomack'
+        ? await getAudiomackPlaylistTracks(rawId)
+        : await getSoundCloudPlaylistTracks(rawId, soundCloudOverride(req));
+    res.setHeader('Cache-Control', 'public, max-age=120');
+    res.json({ tracks, total: tracks.length, source });
+  } catch (error) {
+    console.error('[playlists] tracks failed:', error);
+    res.status(502).json({ error: errorMessage(error) || 'Could not load playlist tracks' });
+  }
+});
+
+// ===== Home discovery (iTunes artists/albums/releases) =====
+
+app.get('/api/discover/recommendations', async (req: Request, res: Response) => {
+  const seedsRaw = queryString(req.query.seeds);
+  const excludeRaw = queryString(req.query.exclude);
+  const seeds = seedsRaw.split(',').map((value) => value.trim()).filter(Boolean);
+  const exclude = excludeRaw.split(',').map((value) => value.trim()).filter(Boolean);
+  try {
+    const data = await recommendationsForSeeds(seeds, exclude);
+    res.setHeader('Cache-Control', 'public, max-age=600');
+    res.json({ ...data, seeds });
+  } catch (error) {
+    console.error('[discover] recommendations failed:', error);
+    res.status(502).json({ error: 'Could not load recommendations' });
+  }
+});
+
+app.get('/api/discover/new-releases', async (req: Request, res: Response) => {
+  const artistsRaw = queryString(req.query.artists);
+  const limit = clampInt(req.query.limit, 12, 1, 30);
+  const artists = artistsRaw.split(',').map((value) => value.trim()).filter(Boolean);
+  if (artists.length === 0) {
+    res.json({ albums: [], artists: [] });
+    return;
+  }
+  try {
+    const albums = await newReleasesForArtists(artists, limit);
+    res.setHeader('Cache-Control', 'public, max-age=600');
+    res.json({ albums, artists });
+  } catch (error) {
+    console.error('[discover] new releases failed:', error);
+    res.status(502).json({ error: 'Could not load new releases' });
+  }
+});
+
+app.get('/api/discover/artists', async (req: Request, res: Response) => {
+  const query = queryString(req.query.q);
+  const limit = clampInt(req.query.limit, 12, 1, 25);
+  if (!query) {
+    res.json({ artists: [] });
+    return;
+  }
+  try {
+    const artists = await itunesSearchArtists(query, limit);
+    res.setHeader('Cache-Control', 'public, max-age=600');
+    res.json({ artists });
+  } catch (error) {
+    console.error('[discover] artist search failed:', error);
+    res.status(502).json({ error: 'Could not search artists' });
+  }
+});
+
+app.get('/api/discover/albums', async (req: Request, res: Response) => {
+  const query = queryString(req.query.q);
+  const limit = clampInt(req.query.limit, 12, 1, 25);
+  if (!query) {
+    res.json({ albums: [] });
+    return;
+  }
+  try {
+    const albums = await itunesSearchAlbums(query, limit);
+    res.setHeader('Cache-Control', 'public, max-age=600');
+    res.json({ albums });
+  } catch (error) {
+    console.error('[discover] album search failed:', error);
+    res.status(502).json({ error: 'Could not search albums' });
+  }
+});
+
+app.get('/api/discover/artist-albums', async (req: Request, res: Response) => {
+  const artist = queryString(req.query.artist);
+  const limit = clampInt(req.query.limit, 8, 1, 30);
+  if (!artist) {
+    res.json({ albums: [] });
+    return;
+  }
+  try {
+    const albums = await itunesArtistAlbums(artist, limit);
+    res.setHeader('Cache-Control', 'public, max-age=600');
+    res.json({ albums });
+  } catch (error) {
+    console.error('[discover] artist albums failed:', error);
+    res.status(502).json({ error: 'Could not load artist albums' });
+  }
+});
+
+// ===== Taste DNA sync (SoundCloud public profile) =====
+
+app.get('/api/taste/soundcloud', async (req: Request, res: Response) => {
+  const raw = queryString(req.query.username) || queryString(req.query.url);
+  const limit = clampInt(req.query.limit, 24, 1, 50);
+  if (!raw) {
+    res.status(400).json({ error: 'Provide a SoundCloud username or profile URL' });
+    return;
+  }
+  try {
+    const profileUrl = /^https?:\/\//i.test(raw)
+      ? raw
+      : `https://soundcloud.com/${raw.replace(/^@/, '').replace(/^\/+/, '')}`;
+    const user = await soundCloudApiGet<{
+      id?: number;
+      username?: string;
+      full_name?: string;
+      avatar_url?: string;
+      permalink_url?: string;
+      followers_count?: number;
+      track_count?: number;
+      description?: string;
+    }>('/resolve', { url: profileUrl }, soundCloudOverride(req));
+    if (!user?.id) throw new Error('SoundCloud profile not found');
+    const tracksData = await soundCloudApiGet<{ collection?: Array<Record<string, unknown>> }>(
+      `/users/${user.id}/tracks`,
+      { limit: String(limit), linked_partitioning: '1' },
+      soundCloudOverride(req),
+    );
+    const rawTracks = Array.isArray(tracksData.collection) ? tracksData.collection : [];
+    const now = Date.now();
+    const tracks = rawTracks
+      .filter((item) => Array.isArray((item.media as { transcodings?: unknown[] } | undefined)?.transcodings))
+      .map((item, index) => soundCloudTrackToClient(item as Parameters<typeof soundCloudTrackToClient>[0], now + index));
+    const seeds = new Set<string>();
+    for (const track of tracks) {
+      if (track.genre) seeds.add(track.genre);
+      for (const tag of track.tags ?? []) seeds.add(tag);
+    }
+    res.setHeader('Cache-Control', 'public, max-age=300');
+    res.json({
+      profile: {
+        id: user.id,
+        username: user.username || raw,
+        name: user.full_name || user.username || raw,
+        avatarUrl: user.avatar_url || '',
+        permalinkUrl: user.permalink_url || profileUrl,
+        followers: user.followers_count ?? 0,
+        trackCount: user.track_count ?? tracks.length,
+      },
+      tracks,
+      seeds: Array.from(seeds).slice(0, 24),
+    });
+  } catch (error) {
+    console.error('[taste] SoundCloud sync failed:', error);
+    res.status(502).json({ error: errorMessage(error) || 'Could not sync SoundCloud profile' });
+  }
+});
+
+// ===== Tagged downloads (ID3v2.3 + cover + lyrics) =====
+
+app.get('/api/download', async (req: Request, res: Response) => {
+  const title = queryString(req.query.title);
+  const artist = queryString(req.query.artist);
+  const album = queryString(req.query.album);
+  const genre = queryString(req.query.genre);
+  const year = queryString(req.query.year);
+  const trackNumber = queryString(req.query.trackNumber);
+  const coverUrl = queryString(req.query.cover);
+  const lyrics = queryString(req.query.lyrics);
+  const source = queryString(req.query.source).toLowerCase();
+  const id = queryString(req.query.id);
+  const rawUrl = queryString(req.query.url);
+
+  try {
+    let audio: { buffer: Buffer; mime: string; ext: string; isMp3: boolean };
+    let fallbackTitle = title;
+    let fallbackArtist = artist;
+
+    if (source === 'soundcloud' && id) {
+      const fetched = await fetchSoundCloudAudio(id, soundCloudOverride(req));
+      audio = {
+        buffer: fetched.buffer,
+        mime: fetched.mime,
+        ext: fetched.ext,
+        isMp3: fetched.ext === 'mp3',
+      };
+      if (!fallbackTitle) fallbackTitle = fetched.title;
+      if (!fallbackArtist) fallbackArtist = fetched.artist;
+    } else if (source === 'audiomack' && id) {
+      audio = await fetchAudiomackAudio(id);
+    } else if (rawUrl) {
+      const target = rawUrl.startsWith('/api/')
+        ? `http://127.0.0.1:${PORT}${rawUrl}`
+        : rawUrl;
+      audio = await fetchRemoteAudio(target);
+    } else if (id) {
+      const fetched = await fetchSoundCloudAudio(id, soundCloudOverride(req));
+      audio = { buffer: fetched.buffer, mime: fetched.mime, ext: fetched.ext, isMp3: fetched.ext === 'mp3' };
+      if (!fallbackTitle) fallbackTitle = fetched.title;
+      if (!fallbackArtist) fallbackArtist = fetched.artist;
+    } else {
+      res.status(400).json({ error: 'Provide source=soundcloud&id=, source=audiomack&id= or url=' });
+      return;
+    }
+
+    const prepared = await prepareTaggedDownload(audio, {
+      title: fallbackTitle || 'Untitled',
+      artist: fallbackArtist || 'Unknown Artist',
+      album: album || 'Unknown Album',
+      genre,
+      year,
+      trackNumber,
+      coverUrl,
+      lyrics,
+    });
+
+    res.status(200);
+    res.setHeader('Content-Type', prepared.mime || 'audio/mpeg');
+    res.setHeader('Content-Length', String(prepared.buffer.length));
+    res.setHeader('Content-Disposition', contentDispositionAttachment(prepared.fileName));
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('x-obsidian-ext', prepared.ext);
+    res.setHeader('x-obsidian-tagged', prepared.tagged ? 'true' : 'false');
+    res.setHeader('x-obsidian-cover-embedded', prepared.coverEmbedded ? 'true' : 'false');
+    res.setHeader('x-obsidian-lyrics-embedded', prepared.lyricsEmbedded ? 'true' : 'false');
+    res.end(prepared.buffer);
+  } catch (error) {
+    console.error('[download] failed:', error);
+    if (!res.headersSent) res.status(502).json({ error: errorMessage(error) || 'Download failed' });
+    else res.end();
+  }
+});
+
+// ===== Spotify export matching (iTunes metadata + SoundCloud / Audiomack / YouTube) =====
+
+app.get('/api/spotify/match', async (req: Request, res: Response) => {
+  const title = queryString(req.query.title);
+  const artist = queryString(req.query.artist);
+  const album = queryString(req.query.album);
+  if (!title || !artist) {
+    res.status(400).json({ error: 'Both title and artist are required' });
+    return;
+  }
+  try {
+    const official = await findBestItunesTrack(artist, title, album).catch(() => null);
+    const wantedTitle = official?.title || title;
+    const wantedArtist = official?.artist || artist;
+    const wantedDurationMs = official?.trackTimeMillis;
+    const query = `${wantedArtist} ${wantedTitle}`.trim();
+    const [scResult, amResult, ytResult] = await Promise.allSettled([
+      searchSoundCloud(query, 1, 8, soundCloudOverride(req)),
+      searchAudiomack(query, 1, 8),
+      searchYouTube(query, 6),
+    ]);
+    const noise = /\b(type\s*beat|free\s*beat|instrumental|slowed|reverb|sped\s*up)\b/i;
+    const candidates: Array<{ track: ClientTrack; score: number }> = [];
+    const consider = (tracks: ClientTrack[], bonus: number) => {
+      for (const track of tracks) {
+        if (!track.title || noise.test(track.title)) continue;
+        let score = scoreTrackMatch(
+          { title: wantedTitle, artist: wantedArtist, durationMs: wantedDurationMs },
+          { title: track.title, artist: track.artist, duration: track.duration || undefined },
+        );
+        score += bonus;
+        // YouTube results are metadata-only (no direct audio stream); prefer playable catalogs.
+        if (track.source === 'youtube') score -= 0.75;
+        candidates.push({ track, score });
+      }
+    };
+    if (scResult.status === 'fulfilled') consider(scResult.value.tracks, 0.3);
+    if (amResult.status === 'fulfilled') consider(amResult.value.tracks, 0.2);
+    if (ytResult.status === 'fulfilled') consider(ytResult.value, 0);
+    candidates.sort((a, b) => b.score - a.score);
+    const best = candidates[0];
+    res.setHeader('Cache-Control', 'public, max-age=300');
+    res.json({
+      matched: Boolean(best && best.score >= 3.5),
+      match: best && best.score >= 3.5 ? best.track : null,
+      score: best?.score ?? 0,
+      source: best && best.score >= 3.5 ? best.track.source : null,
+      official: official
+        ? {
+            title: official.title,
+            artist: official.artist,
+            album: official.album,
+            year: official.year,
+            durationMillis: official.trackTimeMillis,
+            artworkFull: official.artworkFull,
+          }
+        : null,
+    });
+  } catch (error) {
+    console.error('[spotify] match failed:', error);
+    res.status(502).json({ error: 'Spotify match failed' });
+  }
+});
+
+// ===== LRCLIB lyrics proxy =====
+
+app.get('/api/lrclib/search', async (req: Request, res: Response) => {
+  const track = queryString(req.query.track) || queryString(req.query.track_name) || queryString(req.query.q);
+  const artist = queryString(req.query.artist) || queryString(req.query.artist_name);
+  const album = queryString(req.query.album) || queryString(req.query.album_name);
+  const duration = queryString(req.query.duration);
+  const params = new URLSearchParams();
+  if (track) params.set('track_name', track);
+  if (artist) params.set('artist_name', artist);
+  if (album) params.set('album_name', album);
+  if (duration && Number(duration) > 0) params.set('duration', String(Math.round(Number(duration))));
+  if (!track && !artist) {
+    res.json({ results: [] });
+    return;
+  }
+  try {
+    const response = await fetch(`https://lrclib.net/api/search?${params.toString()}`, {
+      headers: {
+        'User-Agent': 'ObsidianMusic/1.2.0 (local PWA; https://github.com/obsidian-music)',
+        Accept: 'application/json',
+      },
+      signal: AbortSignal.timeout(12000),
+    });
+    if (!response.ok) {
+      if (response.status === 404) {
+        res.json({ results: [] });
+        return;
+      }
+      throw new Error(`LRCLIB responded with HTTP ${response.status}`);
+    }
+    const raw = (await response.json()) as unknown;
+    const rows = Array.isArray(raw) ? raw : [];
+    const results = rows.map((item) => {
+      const record = item && typeof item === 'object' ? (item as Record<string, unknown>) : {};
+      return {
+        id: Number(record.id) || 0,
+        trackName: String(record.trackName ?? ''),
+        artistName: String(record.artistName ?? ''),
+        albumName: String(record.albumName ?? ''),
+        duration: Number(record.duration) || 0,
+        instrumental: Boolean(record.instrumental),
+        plainLyrics: String(record.plainLyrics ?? ''),
+        syncedLyrics: String(record.syncedLyrics ?? ''),
+      };
+    });
+    res.setHeader('Cache-Control', 'public, max-age=3600');
+    res.json({ results });
+  } catch (error) {
+    console.error('[lrclib] search failed:', error);
+    res.status(502).json({ error: 'LRCLIB search failed', results: [] });
+  }
+});
+
+// ===== Remote audio/image proxy (Range-aware, SSRF-safe) =====
+
+function isPrivateHostname(hostname: string): boolean {
+  const host = hostname.toLowerCase().replace(/^\[|\]$/g, '');
+  if (!host) return true;
+  if (host === 'localhost' || host.endsWith('.localhost') || host.endsWith('.local') || host.endsWith('.internal')) {
+    return true;
+  }
+  if (host === '::1' || host === '::' || host === '0.0.0.0') return true;
+  if (host.startsWith('fc') || host.startsWith('fd') || host.startsWith('fe80:')) return true;
+  if (host.startsWith('127.') || host.startsWith('10.') || host.startsWith('192.168.')) return true;
+  if (host.startsWith('169.254.') || host.startsWith('100.64.') || host.startsWith('0.')) return true;
+  if (host.startsWith('172.')) {
+    const parts = host.split('.');
+    if (parts.length === 4) {
+      const second = Number.parseInt(parts[1], 10);
+      if (Number.isFinite(second) && second >= 16 && second <= 31) return true;
+    }
+  }
+  return false;
+}
+
 app.get('/api/proxy', async (req: Request, res: Response) => {
-  const rawUrl = (req.query.url || '').toString().trim();
+  const rawUrl = queryString(req.query.url);
   if (!rawUrl) {
     res.status(400).json({ error: 'Missing url parameter' });
     return;
   }
+  let target: URL;
   try {
-    let target: URL;
-    try {
-      target = new URL(rawUrl);
-    } catch {
-      res.status(400).json({ error: 'Invalid url parameter' });
-      return;
-    }
-    // Simple host check without regex test()
-    const host = target.hostname.toLowerCase().replace(/^\\[|\\\\]$/g, '');
-    const isAllowed = (): boolean => {
-      if (host === 'localhost' || host.endsWith('.localhost') || host.endsWith('.local')) return true;
-      if (host === '::1' || host === '0.0.0.0' || host === '::') return true;
-      if (host === '127.0.0.1') return true;
-      if (host.startsWith('10.')) return true;
-      if (host.startsWith('192.168.')) return true;
-      if (host.startsWith('169.254.')) return true;
-      if (host.startsWith('172.')) {
-        const parts = host.split('.');
-        if (parts.length === 4) {
-          const secondOctet = parseInt(parts[1], 10);
-          if (!isNaN(secondOctet) && secondOctet >= 16 && secondOctet <= 31) return true;
-        }
-      }
-      // Check CORS origin
-      if (process.env.CORS_ORIGIN?.includes(host)) return true;
-      return false;
-    };
-    if (!isAllowed()) {
-      res.status(403).json({ error: 'Host not allowed' });
-      return;
-    }
-    const controller = new AbortController();
-    const connectTimeout = setTimeout(() => controller.abort(), 20000);
+    target = new URL(rawUrl);
+  } catch {
+    res.status(400).json({ error: 'Invalid url parameter' });
+    return;
+  }
+  if (target.protocol !== 'http:' && target.protocol !== 'https:') {
+    res.status(400).json({ error: 'Only http(s) URLs can be proxied' });
+    return;
+  }
+  const allowPrivate = process.env.PROXY_ALLOW_PRIVATE === 'true';
+  const allowedHosts = (process.env.PROXY_ALLOWED_HOSTS || '')
+    .split(',')
+    .map((value) => value.trim().toLowerCase())
+    .filter(Boolean);
+  const host = target.hostname.toLowerCase();
+  const explicitlyAllowed = allowedHosts.some((pattern) =>
+    pattern.startsWith('*.') ? host.endsWith(pattern.slice(1)) : host === pattern,
+  );
+  if (isPrivateHostname(host) && !allowPrivate && !explicitlyAllowed) {
+    res.status(403).json({ error: 'Private or local hosts are not allowed' });
+    return;
+  }
+
+  try {
     const headers: Record<string, string> = {
-      'User-Agent': 'ObsidianMusic/1.1.0',
+      'User-Agent': USER_AGENT,
       Accept: '*/*',
       'Accept-Encoding': 'identity',
     };
@@ -509,140 +1024,125 @@ app.get('/api/proxy', async (req: Request, res: Response) => {
       method: req.method === 'HEAD' ? 'HEAD' : 'GET',
       headers,
       redirect: 'follow',
-      signal: controller.signal,
+      signal: AbortSignal.timeout(45000),
     });
-    clearTimeout(connectTimeout);
+    if (!upstream.ok && upstream.status !== 206) {
+      res.status(upstream.status || 502).json({ error: `Upstream responded with HTTP ${upstream.status}` });
+      return;
+    }
+    setStreamCors(res);
     res.status(upstream.status);
-    const passthroughHeaders = [
-      'content-type', 'content-length', 'content-range', 'accept-ranges',
-      'last-modified', 'etag', 'cache-control',
+    const passthrough = [
+      'content-type',
+      'content-length',
+      'content-range',
+      'accept-ranges',
+      'last-modified',
+      'etag',
+      'cache-control',
     ];
-    for (const name of passthroughHeaders) {
+    for (const name of passthrough) {
       const value = upstream.headers.get(name);
       if (value) res.setHeader(name, value);
     }
-    if (!res.getHeader('content-type')) res.setHeader('content-type', 'application/octet-stream');
+    if (!res.getHeader('content-type')) res.setHeader('Content-Type', 'application/octet-stream');
+    if (!res.getHeader('accept-ranges')) res.setHeader('Accept-Ranges', 'bytes');
     if (req.method === 'HEAD' || !upstream.body) {
       res.end();
       return;
     }
-    // Avoid ReadableStream/NodeWebReadableStream type issues - copy as bytes
-    const c = await upstream.arrayBuffer();
-    res.setHeader('Content-Length', Buffer.byteLength(c));
-    res.end(Buffer.from(c));
+    const stream = Readable.fromWeb(upstream.body as Parameters<typeof Readable.fromWeb>[0]);
+    stream.on('error', () => res.end());
+    stream.pipe(res);
   } catch (error) {
-    res.status(502).json({ error: 'Proxy request failed' });
+    console.error('[proxy] failed:', target.toString(), error);
+    if (!res.headersSent) res.status(502).json({ error: 'Proxy request failed' });
+    else res.end();
   }
 });
 
 // ===== AI playlist generation =====
+
 app.post('/api/ai/playlist', async (req: Request, res: Response) => {
-  const prompt = (req.body?.prompt || '').toString().trim();
-  const count = Number(req.body?.count) || 12;
+  const prompt = String(req.body?.prompt ?? '').trim();
+  const count = clampInt(req.body?.count, 12, 1, 30);
   if (!prompt) {
-    res.status(400).json({ error: 'Prompt required' });
+    res.status(400).json({ error: 'Prompt is required' });
     return;
   }
   try {
-    // Built-in keyword/mood expansion across SoundCloud
-    const lower = prompt.toLowerCase();
-    const queries: string[] = [];
-    if (lower.includes('mood') || lower.includes('vibe') || lower.includes('feeling')) {
-      queries.push('chill');
-      queries.push('lo-fi');
-    }
-    if (lower.includes('rock') || lower.includes('indie')) {
-      queries.push('rock');
-      queries.push('alternative');
-    }
-    if (lower.includes('jazz') || lower.includes('blues')) {
-      queries.push('jazz');
-      queries.push('blues');
-    }
-    if (lower.includes('hip hop') || lower.includes('rap') || lower.includes('trap')) {
-      queries.push('hip hop');
-      queries.push('rap');
-    }
-    if (lower.includes('classical')) {
-      queries.push('classical');
-    }
-    if (lower.includes('electronic') || lower.includes('edm')) {
-      queries.push('electronic');
-      queries.push('ambient');
-    }
-    // Search SoundCloud for each query and collect tracks
-    const allTracks: any[] = [];
-    const seenIds = new Set<string>();
-    for (const q of queries) {
-      try {
-        const scResp = await fetch(`/api/soundcloud/search?q=${encodeURIComponent(q)}`, {
-          headers: { 'User-Agent': 'ObsidianMusic/1.1.0' },
-        });
-        const scData: any = await scResp.json();
-        const scTracks = scData.tracks || [];
-        for (const t of scTracks) {
-          if (!seenIds.has(t.id)) {
-            seenIds.add(t.id);
-            allTracks.push(t);
+    const provider = headerValue(req, 'x-ai-provider') || process.env.AI_PROVIDER || 'builtin';
+    const result = await buildAiPlaylist(prompt, count, {
+      soundcloudEnabled: headerValue(req, 'x-soundcloud-enabled') !== 'false',
+      soundcloudClientId: headerValue(req, 'x-soundcloud-client-id') || (process.env.SOUNDCLOUD_CLIENT_ID || ''),
+      audiomackEnabled: true,
+      aiProvider: provider,
+      aiBaseUrl: headerValue(req, 'x-ai-base-url') || process.env.AI_BASE_URL || '',
+      aiKey: headerValue(req, 'x-ai-key') || process.env.AI_KEY || '',
+      aiModel: headerValue(req, 'x-ai-model') || process.env.AI_MODEL || '',
+      envLlm: process.env.LLM_ENDPOINT
+        ? {
+            endpoint: process.env.LLM_ENDPOINT,
+            key: process.env.LLM_API_KEY || '',
+            model: process.env.LLM_MODEL || 'gpt-4o-mini',
           }
-        }
-      } catch (e) {
-        console.error('AI playlist SoundCloud search error:', e);
-      }
-    }
-    // If no tracks found from queries, do a generic search
-    if (allTracks.length === 0) {
-      try {
-        const scResp = await fetch('/api/soundcloud/search?q=underground+rap', {
-          headers: { 'User-Agent': 'ObsidianMusic/1.1.0' },
-        });
-        const scData: any = await scResp.json();
-        const scTracks = scData.tracks || [];
-        for (const t of scTracks) {
-          if (!seenIds.has(t.id)) {
-            seenIds.add(t.id);
-            allTracks.push(t);
-          }
-        }
-      } catch (e) {
-        console.error('AI playlist fallback search error:', e);
-      }
-    }
-    const limitedTracks = allTracks.slice(0, count);
-    const tracks = limitedTracks.map((t: any) => ({
-      id: t.id || `sc:${Date.now()}`,
-      title: t.title || 'Untitled',
-      artist: t.artist || 'Unknown',
-      album: t.album || 'SoundCloud',
-      duration: t.duration || 0,
-      coverArt: t.coverArt || '',
-      audioUrl: t.audioUrl || '',
-      source: t.source || 'soundcloud',
-      sourceId: t.sourceId || '',
-      genre: t.genre || '',
-      year: t.year,
-      shareUrl: t.shareUrl || '',
-    }));
-    res.json({
-      title: `Smart Mix: ${prompt.slice(0, 40)}`,
-      reason: 'Resolved from SoundCloud Underground',
-      fallback: allTracks.length === 0,
-      provider: 'builtin',
-      queries,
-      ids: tracks.map((t: any) => t.id),
-      tracks,
+        : undefined,
     });
+    res.json(result);
   } catch (error) {
-    res.status(502).json({ error: 'AI playlist generation failed' });
+    console.error('[ai] playlist generation failed:', error);
+    res.status(502).json({ error: errorMessage(error) || 'AI playlist generation failed' });
   }
 });
 
-// ===== 404 catch-all (MUST be last) =====
-app.use('/api', (_req, res) => {
+/** Legacy/local-library playlist curation endpoint. */
+app.post('/api/ai-playlist', async (req: Request, res: Response) => {
+  const prompt = String(req.body?.prompt ?? '').trim();
+  const count = clampInt(req.body?.count, 12, 1, 30);
+  const candidates = Array.isArray(req.body?.candidates) ? (req.body.candidates as Array<Record<string, unknown>>) : [];
+  if (!prompt) {
+    res.status(400).json({ error: 'Prompt is required' });
+    return;
+  }
+  const plan = buildSmartPlan(prompt);
+  const promptTokens = new Set(tokenize(prompt));
+  const queries = buildSmartQueries(prompt);
+  const scored = candidates
+    .map((candidate) => {
+      const haystack = normalizeText(
+        `${candidate.title ?? ''} ${candidate.artist ?? ''} ${candidate.album ?? ''} ${candidate.genre ?? ''}`,
+      );
+      let score = 0;
+      for (const token of promptTokens) {
+        if (haystack.includes(token)) score += 2;
+      }
+      for (const query of queries) {
+        const queryTokens = tokenize(query);
+        if (queryTokens.length > 0 && queryTokens.every((token) => haystack.includes(token))) score += 1;
+      }
+      return { candidate, score };
+    })
+    .sort((a, b) => b.score - a.score);
+  const picked = scored.filter((item) => item.score > 0).slice(0, count);
+  const chosen = (picked.length > 0 ? picked : scored).slice(0, count);
+  res.json({
+    title: buildSmartTitle(prompt),
+    reason: `Matched ${chosen.length} library track${chosen.length === 1 ? '' : 's'} to "${prompt}" using the built-in Smart Keyword Engine.`,
+    fallback: true,
+    provider: 'builtin',
+    queries: plan.queries,
+    ids: chosen.map((item) => String(item.candidate.id ?? '')).filter(Boolean),
+  });
+});
+
+// ===== 404 catch-all (MUST be last API route) =====
+
+app.use('/api', (_req: Request, res: Response) => {
   res.status(404).json({ error: 'API route not found' });
 });
 
 // ===== Static client hosting =====
+
 const clientDist = path.resolve(__dirname, '..', 'client', 'dist');
 if (fs.existsSync(clientDist)) {
   app.use(express.static(clientDist, { index: false }));
@@ -650,13 +1150,16 @@ if (fs.existsSync(clientDist)) {
 
 // Start server
 const server = app.listen(PORT, HOST, () => {
-  console.log(`Obsidian Music API v1.1.0 listening on http://localhost:${PORT}`);
+  console.log(`Obsidian Music API v${VERSION} listening on http://localhost:${PORT}`);
   console.log(`  Health check: http://localhost:${PORT}/api/health`);
-  console.log(`  Metadata:    http://localhost:${PORT}/api/metadata/enrich`);
-  console.log(`  SoundCloud   : /api/soundcloud/search, /api/soundcloud/stream`);
-  console.log(`  Audiomack    : /api/audiomack/search, /api/audiomack/stream`);
-  console.log(`  Proxy        : /api/proxy?url=`);
-  console.log(`  AI Playlist  : /api/ai/playlist (POST)`);
+  console.log(`  SoundCloud  : /api/soundcloud/search, /api/soundcloud/trending, /api/soundcloud/stream`);
+  console.log(`  Audiomack   : /api/audiomack/search, /api/audiomack/trending, /api/audiomack/stream`);
+  console.log(`  YouTube     : /api/youtube/search`);
+  console.log(`  Playlists   : /api/playlists/search, /api/playlists/tracks`);
+  console.log(`  Metadata    : /api/metadata/enrich (iTunes)`);
+  console.log(`  Downloads   : /api/download (tagged ID3v2.3)`);
+  console.log(`  Lyrics      : /api/lrclib/search`);
+  console.log(`  AI Playlist : /api/ai/playlist (POST)`);
 });
 
 server.on('error', (error: NodeJS.ErrnoException) => {

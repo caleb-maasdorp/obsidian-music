@@ -1,0 +1,813 @@
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import {
+  Check,
+  CircleAlert,
+  CloudDownload,
+  Disc3,
+  Download,
+  ExternalLink,
+  ListMusic,
+  Loader2,
+  Music2,
+  Play,
+  Plus,
+  Search,
+  Users,
+} from 'lucide-react';
+import { getErrorMessage, apiJson, resolveApiUrl } from '../api/base';
+import { searchAudiomack } from '../api/audiomack.adapter';
+import { searchSoundCloud } from '../api/soundcloud.adapter';
+import { searchYouTube } from '../api/audiomack.adapter';
+import { useDownloadTrack, useOfflineCacheTrack } from '../hooks/useTrackActions';
+import { useStore } from '../store';
+import type { Track } from '../types';
+import { cx, formatTime } from '../utils/format';
+import { PLACEHOLDER_COVER } from '../utils/placeholder';
+import { loadTaste, toggleFollowedArtist, takeSearchIntent } from '../utils/taste';
+import { Cover, PageHeader, SectionCard, SourceBadge } from './common';
+
+type Tab = 'tracks' | 'playlists' | 'artists' | 'albums';
+type SourceFilter = 'soundcloud' | 'audiomack' | 'youtube';
+
+const TABS: Array<{ id: Tab; label: string; icon: typeof Music2 }> = [
+  { id: 'tracks', label: 'Tracks', icon: Music2 },
+  { id: 'playlists', label: 'Community Playlists', icon: ListMusic },
+  { id: 'artists', label: 'Artists', icon: Users },
+  { id: 'albums', label: 'Albums', icon: Disc3 },
+];
+
+const SOURCE_FILTERS: Array<{ id: SourceFilter; label: string }> = [
+  { id: 'soundcloud', label: 'SoundCloud' },
+  { id: 'audiomack', label: 'Audiomack' },
+  { id: 'youtube', label: 'YouTube' },
+];
+
+const SUGGESTIONS = [
+  'SA Underground',
+  'Nine Vicious',
+  'Oway YSL',
+  'underground rap',
+  'underground hip hop',
+  'rage rap',
+  'pluggnb',
+  'phonk',
+  'indie rock',
+  'alternative r&b',
+];
+
+interface ServerTrack {
+  id?: string;
+  title?: string;
+  artist?: string;
+  album?: string;
+  duration?: number;
+  coverArt?: string;
+  audioUrl?: string;
+  source?: string;
+  sourceId?: string;
+  genre?: string;
+  year?: number;
+  shareUrl?: string;
+  addedAt?: number;
+}
+
+function normalizeServerTrack(raw: ServerTrack, fallbackSource: SourceFilter, index: number): Track | null {
+  if (!raw || !raw.title) return null;
+  const source = (raw.source === 'soundcloud' || raw.source === 'audiomack' || raw.source === 'youtube'
+    ? raw.source
+    : fallbackSource) as Track['source'];
+  const sourceId = raw.sourceId || String(raw.id || '').replace(/^[a-z-]+:/, '');
+  const rawId = raw.id && raw.id.includes(':') ? raw.id : `${source}:${sourceId || index}`;
+  const audioUrl =
+    source === 'youtube'
+      ? raw.audioUrl || ''
+      : raw.audioUrl || (source === 'audiomack' ? `/api/audiomack/stream?id=${sourceId}` : `/api/soundcloud/stream?id=${sourceId}`);
+  return {
+    id: rawId,
+    title: raw.title.trim() || 'Untitled',
+    artist: raw.artist?.trim() || 'Unknown Artist',
+    album: raw.album?.trim() || (source === 'audiomack' ? 'Audiomack' : source === 'youtube' ? 'YouTube' : 'SoundCloud Underground'),
+    duration: Number(raw.duration) || 0,
+    coverArt: raw.coverArt || PLACEHOLDER_COVER,
+    audioUrl: audioUrl ? resolveApiUrl(audioUrl) : undefined,
+    source,
+    sourceId,
+    genre: raw.genre,
+    year: raw.year,
+    shareUrl: raw.shareUrl,
+    addedAt: raw.addedAt ?? Date.now() + index,
+  };
+}
+
+interface CommunityPlaylist {
+  id: string;
+  source: 'soundcloud' | 'audiomack';
+  title: string;
+  creator: string;
+  description: string;
+  trackCount: number;
+  duration: number;
+  coverArt: string;
+  genre: string;
+  shareUrl: string;
+}
+
+interface ItunesArtist {
+  id: number;
+  name: string;
+  genre: string;
+  coverArt: string;
+  shareUrl: string;
+}
+
+interface ItunesAlbum {
+  id: number;
+  title: string;
+  artist: string;
+  genre: string;
+  year?: number;
+  trackCount: number;
+  coverArt: string;
+  shareUrl: string;
+}
+
+function interleave<T>(groups: T[][]): T[] {
+  const out: T[] = [];
+  const max = Math.max(0, ...groups.map((group) => group.length));
+  for (let index = 0; index < max; index += 1) {
+    for (const group of groups) {
+      if (group[index]) out.push(group[index]);
+    }
+  }
+  return out;
+}
+
+export function SearchView() {
+  const intent = useMemo(() => takeSearchIntent(), []);
+  const [tab, setTab] = useState<Tab>(intent?.tab ?? 'tracks');
+  const [sources, setSources] = useState<Set<SourceFilter>>(() => new Set<SourceFilter>(['soundcloud', 'audiomack', 'youtube']));
+  const [query, setQuery] = useState(intent?.query ?? '');
+  const [submitted, setSubmitted] = useState(intent?.query ?? '');
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const [tracks, setTracks] = useState<Track[]>([]);
+  const [total, setTotal] = useState(0);
+  const [playlists, setPlaylists] = useState<CommunityPlaylist[]>([]);
+  const [artists, setArtists] = useState<ItunesArtist[]>([]);
+  const [albums, setAlbums] = useState<ItunesAlbum[]>([]);
+  const [taste, setTaste] = useState(loadTaste);
+
+  const [addedIds, setAddedIds] = useState<Set<string>>(() => new Set());
+  const [expandedPlaylist, setExpandedPlaylist] = useState<string | null>(null);
+  const [playlistTracks, setPlaylistTracks] = useState<Record<string, Track[]>>({});
+  const [playlistBusy, setPlaylistBusy] = useState<string | null>(null);
+
+  const requestRef = useRef(0);
+
+  const addTracks = useStore((state) => state.addTracks);
+  const createPlaylist = useStore((state) => state.createPlaylist);
+  const playTrack = useStore((state) => state.playTrack);
+  const notify = useStore((state) => state.notify);
+  const { busyId: downloadBusyId, download } = useDownloadTrack();
+  const { busyId: cacheBusyId, cache } = useOfflineCacheTrack();
+
+  const selectedSources = useMemo(() => Array.from(sources), [sources]);
+
+  const runSearch = async (nextQuery: string, nextTab: Tab, nextSources: SourceFilter[]) => {
+    const trimmed = nextQuery.trim();
+    if (!trimmed) {
+      setError('Type a track, artist, album or playlist to search.');
+      return;
+    }
+    const requestId = requestRef.current + 1;
+    requestRef.current = requestId;
+    setLoading(true);
+    setError(null);
+    setExpandedPlaylist(null);
+    try {
+      if (nextTab === 'tracks') {
+        const active = nextSources.length > 0 ? nextSources : (['soundcloud', 'audiomack', 'youtube'] as SourceFilter[]);
+        const jobs = active.map(async (source) => {
+          if (source === 'soundcloud') return (await searchSoundCloud(trimmed, 1, 16)).tracks;
+          if (source === 'audiomack') return (await searchAudiomack(trimmed, 1, 16)).tracks;
+          return (await searchYouTube(trimmed, 1, 12)).tracks;
+        });
+        const settled = await Promise.allSettled(jobs);
+        if (requestRef.current !== requestId) return;
+        const groups = settled
+          .filter((item): item is PromiseFulfilledResult<Track[]> => item.status === 'fulfilled')
+          .map((item) => item.value);
+        if (groups.length === 0) {
+          const firstError = settled.find((item): item is PromiseRejectedResult => item.status === 'rejected');
+          throw new Error(firstError ? getErrorMessage(firstError.reason) : 'Search failed.');
+        }
+        const merged = interleave(groups);
+        setTracks(merged);
+        setTotal(merged.length);
+      } else if (nextTab === 'playlists') {
+        const params = new URLSearchParams({ q: trimmed, limit: '18' });
+        if (activePlaylistSource(nextSources)) params.set('source', activePlaylistSource(nextSources) as string);
+        const data = await apiJson<{ playlists?: CommunityPlaylist[] }>(`/api/playlists/search?${params.toString()}`, {
+          timeoutMs: 30000,
+        });
+        if (requestRef.current !== requestId) return;
+        setPlaylists(data.playlists ?? []);
+      } else if (nextTab === 'artists') {
+        const data = await apiJson<{ artists?: ItunesArtist[] }>(
+          `/api/discover/artists?q=${encodeURIComponent(trimmed)}&limit=18`,
+          { timeoutMs: 30000 },
+        );
+        if (requestRef.current !== requestId) return;
+        setArtists(data.artists ?? []);
+      } else {
+        const data = await apiJson<{ albums?: ItunesAlbum[] }>(
+          `/api/discover/albums?q=${encodeURIComponent(trimmed)}&limit=18`,
+          { timeoutMs: 30000 },
+        );
+        if (requestRef.current !== requestId) return;
+        setAlbums(data.albums ?? []);
+      }
+    } catch (err) {
+      if (requestRef.current !== requestId) return;
+      setError(getErrorMessage(err));
+      setTracks([]);
+      setPlaylists([]);
+      setArtists([]);
+      setAlbums([]);
+    } finally {
+      if (requestRef.current === requestId) setLoading(false);
+    }
+  };
+
+  function activePlaylistSource(active: SourceFilter[]): 'soundcloud' | 'audiomack' | null {
+    if (active.length === 1 && active[0] !== 'youtube') return active[0];
+    return null;
+  }
+
+  useEffect(() => {
+    if (intent?.query) {
+      void runSearch(intent.query, intent.tab, Array.from(sources));
+    }
+    // Only run once for the initial search handoff.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const handleSubmit = (event: FormEvent) => {
+    event.preventDefault();
+    setSubmitted(query);
+    void runSearch(query, tab, selectedSources);
+  };
+
+  const switchTab = (nextTab: Tab) => {
+    setTab(nextTab);
+    setError(null);
+    if (submitted.trim()) {
+      void runSearch(query, nextTab, selectedSources);
+    }
+  };
+
+  const toggleSource = (source: SourceFilter) => {
+    setSources((prev) => {
+      const next = new Set(prev);
+      if (next.has(source)) next.delete(source);
+      else next.add(source);
+      return next;
+    });
+  };
+
+  const runSuggestion = (value: string) => {
+    setQuery(value);
+    setSubmitted(value);
+    void runSearch(value, tab, selectedSources);
+  };
+
+  const handleAdd = (track: Track) => {
+    addTracks([track]);
+    setAddedIds((prev) => new Set(prev).add(track.id));
+    notify(`Added "${track.title}" to your library.`, 'success');
+  };
+
+  const handlePlay = (track: Track, queue: Track[]) => {
+    if (track.source === 'youtube' || !track.audioUrl) {
+      if (track.shareUrl) window.open(track.shareUrl, '_blank', 'noopener');
+      else notify('This YouTube result has no audio stream; open it on YouTube.', 'info');
+      return;
+    }
+    addTracks([track]);
+    playTrack(track, queue.filter((item) => item.source !== 'youtube' && item.audioUrl));
+  };
+
+  const loadPlaylistTracks = async (playlist: CommunityPlaylist): Promise<Track[]> => {
+    if (playlistTracks[playlist.id]) return playlistTracks[playlist.id];
+    const data = await apiJson<{ tracks?: ServerTrack[] }>(
+      `/api/playlists/tracks?id=${encodeURIComponent(playlist.id)}&source=${playlist.source}`,
+      { timeoutMs: 30000 },
+    );
+    const mapped = (data.tracks ?? [])
+      .map((raw, index) => normalizeServerTrack(raw, playlist.source, index))
+      .filter((track): track is Track => Boolean(track));
+    setPlaylistTracks((prev) => ({ ...prev, [playlist.id]: mapped }));
+    return mapped;
+  };
+
+  const handleTogglePlaylist = async (playlist: CommunityPlaylist) => {
+    if (expandedPlaylist === playlist.id) {
+      setExpandedPlaylist(null);
+      return;
+    }
+    setExpandedPlaylist(playlist.id);
+    if (playlistTracks[playlist.id]) return;
+    setPlaylistBusy(playlist.id);
+    try {
+      await loadPlaylistTracks(playlist);
+    } catch (err) {
+      notify(getErrorMessage(err), 'error');
+    } finally {
+      setPlaylistBusy(null);
+    }
+  };
+
+  const handleImportPlaylist = async (playlist: CommunityPlaylist) => {
+    setPlaylistBusy(playlist.id);
+    try {
+      const loaded = await loadPlaylistTracks(playlist);
+      if (loaded.length === 0) {
+        notify('This playlist has no playable tracks.', 'info');
+        return;
+      }
+      addTracks(loaded);
+      const id = createPlaylist({
+        title: playlist.title,
+        description: playlist.description || `Imported from ${playlist.source === 'audiomack' ? 'Audiomack' : 'SoundCloud'} by ${playlist.creator}`,
+        trackIds: loaded.map((track) => track.id),
+        source: 'imported',
+        coverArt: playlist.coverArt || loaded[0]?.coverArt,
+      });
+      setAddedIds((prev) => {
+        const next = new Set(prev);
+        loaded.forEach((track) => next.add(track.id));
+        return next;
+      });
+      notify(`Saved "${playlist.title}" with ${loaded.length} tracks.`, 'success');
+      void id;
+    } catch (err) {
+      notify(getErrorMessage(err), 'error');
+    } finally {
+      setPlaylistBusy(null);
+    }
+  };
+
+  const searchFor = (value: string) => {
+    setQuery(value);
+    setSubmitted(value);
+    setTab('tracks');
+    void runSearch(value, 'tracks', selectedSources);
+  };
+
+  const toggleFollow = (artist: ItunesArtist) => {
+    setTaste((prev) => toggleFollowedArtist(prev, artist.name));
+  };
+
+  const isFollowing = (name: string) =>
+    taste.followedArtists.some((item) => item.toLowerCase() === name.toLowerCase());
+
+  return (
+    <div>
+      <PageHeader
+        title="Search"
+        subtitle="Search underground tracks, community playlists, artists and albums across SoundCloud, Audiomack and YouTube."
+        icon={<Search size={20} />}
+      />
+
+      <div className="mb-4 flex flex-wrap items-center gap-2">
+        <div className="inline-flex rounded-2xl border border-white/10 bg-zinc-900/60 p-1">
+          {TABS.map((item) => {
+            const Icon = item.icon;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => switchTab(item.id)}
+                aria-pressed={tab === item.id}
+                className={cx(
+                  'inline-flex items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-bold transition-colors',
+                  tab === item.id
+                    ? 'bg-[var(--accent)] text-[var(--accent-contrast)]'
+                    : 'text-[var(--text-muted)] hover:text-[var(--text)]',
+                )}
+              >
+                <Icon size={14} /> {item.label}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      <form onSubmit={handleSubmit} className="mb-4 flex flex-col gap-2 sm:flex-row">
+        <div className="relative flex-1">
+          <Search size={17} className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-[var(--text-faint)]" />
+          <input
+            type="search"
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            placeholder={
+              tab === 'tracks'
+                ? 'Search tracks...'
+                : tab === 'playlists'
+                  ? 'Search community playlists...'
+                  : tab === 'artists'
+                    ? 'Search artists...'
+                    : 'Search albums...'
+            }
+            className="input"
+            style={{ paddingLeft: '2.75rem' }}
+            aria-label="Search query"
+            enterKeyHint="search"
+          />
+        </div>
+        <button type="submit" className="btn btn-primary" disabled={loading}>
+          {loading ? <Loader2 size={16} className="animate-spin" /> : <Search size={16} />}
+          Search
+        </button>
+      </form>
+
+      {tab === 'tracks' || tab === 'playlists' ? (
+        <div className="mb-4 flex flex-wrap items-center gap-2">
+          <span className="text-xs font-medium text-[var(--text-faint)]">Sources:</span>
+          {SOURCE_FILTERS.map((source) => {
+            const active = sources.has(source.id);
+            const playlistUnsupported = tab === 'playlists' && source.id === 'youtube';
+            return (
+              <button
+                key={source.id}
+                type="button"
+                disabled={playlistUnsupported}
+                onClick={() => toggleSource(source.id)}
+                aria-pressed={active}
+                title={playlistUnsupported ? 'YouTube does not expose community playlists here' : `Toggle ${source.label}`}
+                className={cx('chip', active && 'active', playlistUnsupported && 'opacity-40')}
+              >
+                {active ? <Check size={12} /> : null}
+                {source.label}
+              </button>
+            );
+          })}
+        </div>
+      ) : null}
+
+      {!submitted && !loading && !error ? (
+        <div className="mb-5 flex flex-wrap items-center gap-2">
+          <span className="text-xs font-medium text-[var(--text-faint)]">Try:</span>
+          {SUGGESTIONS.map((suggestion) => (
+            <button key={suggestion} type="button" className="chip" onClick={() => runSuggestion(suggestion)}>
+              {suggestion}
+            </button>
+          ))}
+        </div>
+      ) : null}
+
+      {error ? (
+        <div className="mb-4 flex items-start gap-3 rounded-2xl border border-red-400/25 bg-red-400/10 px-4 py-3 text-sm text-red-200">
+          <CircleAlert size={18} className="mt-0.5 flex-shrink-0" />
+          <div>
+            <p className="font-semibold">Search failed</p>
+            <p className="mt-0.5 text-red-200/80">{error}</p>
+          </div>
+        </div>
+      ) : null}
+
+      {loading ? (
+        <SectionCard>
+          <div className="flex flex-col items-center justify-center gap-3 py-10 text-center">
+            <Loader2 size={26} className="animate-spin text-[var(--accent)]" />
+            <p className="text-sm text-[var(--text-muted)]">Searching...</p>
+          </div>
+        </SectionCard>
+      ) : null}
+
+      {!loading && submitted && !error && tab === 'tracks' ? (
+        tracks.length === 0 ? (
+          <SectionCard>
+            <div className="flex flex-col items-center gap-2 py-8 text-center">
+              <p className="text-sm font-semibold">Nothing matched that search</p>
+              <p className="max-w-sm text-xs leading-relaxed text-[var(--text-muted)]">
+                Try a different spelling, a shorter phrase, or toggle another source filter.
+              </p>
+            </div>
+          </SectionCard>
+        ) : (
+          <>
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
+              <p className="text-xs text-[var(--text-muted)]">
+                Showing {tracks.length} result{tracks.length === 1 ? '' : 's'} for &ldquo;{submitted}&rdquo;
+                {total > tracks.length ? ` of ${total}` : ''}
+              </p>
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={() => {
+                  const fresh = tracks.filter((track) => !addedIds.has(track.id) && track.source !== 'youtube');
+                  if (fresh.length === 0) {
+                    notify('All playable results are already in your library.', 'info');
+                    return;
+                  }
+                  addTracks(fresh);
+                  setAddedIds((prev) => {
+                    const next = new Set(prev);
+                    fresh.forEach((track) => next.add(track.id));
+                    return next;
+                  });
+                  notify(`Added ${fresh.length} track${fresh.length === 1 ? '' : 's'} to your library.`, 'success');
+                }}
+              >
+                <Plus size={14} /> Add all
+              </button>
+            </div>
+            <SectionCard className="p-2 sm:p-3">
+              <div className="flex flex-col gap-0.5">
+                {tracks.map((track) => {
+                  const added = addedIds.has(track.id);
+                  const isYouTube = track.source === 'youtube' || !track.audioUrl;
+                  const downloading = downloadBusyId === track.id;
+                  const caching = cacheBusyId === track.id;
+                  return (
+                    <div
+                      key={track.id}
+                      className="group flex items-center gap-3 rounded-2xl px-2 py-2 transition-colors hover:bg-[var(--surface-2)] sm:px-3"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => handlePlay(track, tracks)}
+                        className="relative h-11 w-11 flex-shrink-0 overflow-hidden rounded-xl"
+                        aria-label={`Play ${track.title}`}
+                        title={isYouTube ? 'Open on YouTube' : 'Play'}
+                      >
+                        <Cover src={track.coverArt} alt={track.album || track.title} className="h-11 w-11" />
+                        <span className="absolute inset-0 flex items-center justify-center bg-black/45 opacity-0 transition-opacity group-hover:opacity-100">
+                          <Play size={16} fill="currentColor" className="translate-x-[1px]" />
+                        </span>
+                      </button>
+                      <div className="min-w-0 flex-1">
+                        <p className="truncate text-[13.5px] font-semibold">{track.title}</p>
+                        <p className="mt-0.5 flex items-center gap-1.5 truncate text-xs text-[var(--text-muted)]">
+                          <span className="truncate">{track.artist}</span>
+                          <span className="text-[var(--text-faint)]">&middot;</span>
+                          <span className="hidden truncate sm:inline">{track.album}</span>
+                        </p>
+                      </div>
+                      <SourceBadge source={track.source} className="hidden lg:inline-flex" />
+                      <span className="tabular-nums hidden w-11 flex-shrink-0 text-right text-xs text-[var(--text-muted)] sm:block">
+                        {track.duration > 0 ? formatTime(track.duration) : '--:--'}
+                      </span>
+                      {isYouTube ? (
+                        track.shareUrl ? (
+                          <a
+                            href={track.shareUrl}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="icon-btn icon-btn-sm hidden sm:inline-flex"
+                            title="Open on YouTube"
+                            aria-label="Open on YouTube"
+                          >
+                            <ExternalLink size={15} />
+                          </a>
+                        ) : null
+                      ) : (
+                        <>
+                          <button
+                            type="button"
+                            className="icon-btn icon-btn-sm hidden md:inline-flex"
+                            disabled={downloading}
+                            onClick={() => void download(track)}
+                            title="Download audio file"
+                            aria-label="Download audio file"
+                          >
+                            {downloading ? <Loader2 size={15} className="animate-spin" /> : <Download size={15} />}
+                          </button>
+                          <button
+                            type="button"
+                            className="icon-btn icon-btn-sm hidden sm:inline-flex"
+                            disabled={caching}
+                            onClick={() => void cache(track)}
+                            title="Save for offline playback"
+                            aria-label="Save for offline playback"
+                          >
+                            {caching ? <Loader2 size={15} className="animate-spin" /> : <CloudDownload size={15} />}
+                          </button>
+                        </>
+                      )}
+                      <button
+                        type="button"
+                        className={cx('btn btn-sm', added ? 'btn-ghost' : 'btn-primary')}
+                        disabled={added}
+                        onClick={() => handleAdd(track)}
+                      >
+                        {added ? 'Added' : <><Plus size={14} /> Add</>}
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            </SectionCard>
+          </>
+        )
+      ) : null}
+
+      {!loading && submitted && !error && tab === 'playlists' ? (
+        playlists.length === 0 ? (
+          <SectionCard>
+            <div className="flex flex-col items-center gap-2 py-8 text-center">
+              <p className="text-sm font-semibold">No community playlists found</p>
+              <p className="max-w-sm text-xs leading-relaxed text-[var(--text-muted)]">
+                Try another keyword or check that SoundCloud or Audiomack is enabled in the source filters.
+              </p>
+            </div>
+          </SectionCard>
+        ) : (
+          <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+            {playlists.map((playlist) => {
+              const expanded = expandedPlaylist === playlist.id;
+              const busy = playlistBusy === playlist.id;
+              const loaded = playlistTracks[playlist.id] ?? [];
+              return (
+                <div key={playlist.id} className="bg-zinc-900/60 border border-white/10 rounded-2xl p-4">
+                  <div className="flex gap-3">
+                    <Cover src={playlist.coverArt} alt={playlist.title} className="h-16 w-16" />
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate text-sm font-bold">{playlist.title}</p>
+                      <p className="truncate text-xs text-[var(--text-muted)]">
+                        {playlist.creator} &middot; {playlist.trackCount} tracks
+                      </p>
+                      <div className="mt-1.5 flex items-center gap-2">
+                        <SourceBadge source={playlist.source} />
+                        {playlist.genre ? (
+                          <span className="truncate text-[11px] text-[var(--text-faint)]">{playlist.genre}</span>
+                        ) : null}
+                      </div>
+                    </div>
+                  </div>
+                  {playlist.description ? (
+                    <p className="mt-2 line-clamp-2 text-xs leading-relaxed text-[var(--text-muted)]">
+                      {playlist.description}
+                    </p>
+                  ) : null}
+                  <div className="mt-3 flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      disabled={busy}
+                      onClick={() => void handleTogglePlaylist(playlist)}
+                    >
+                      {busy ? <Loader2 size={14} className="animate-spin" /> : <ListMusic size={14} />}
+                      {expanded ? 'Hide tracks' : 'View tracks'}
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-sm btn-primary"
+                      disabled={busy}
+                      onClick={() => void handleImportPlaylist(playlist)}
+                    >
+                      <Plus size={14} /> Save playlist
+                    </button>
+                    {playlist.shareUrl ? (
+                      <a
+                        href={playlist.shareUrl}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="icon-btn icon-btn-sm"
+                        title="Open original playlist"
+                        aria-label="Open original playlist"
+                      >
+                        <ExternalLink size={14} />
+                      </a>
+                    ) : null}
+                  </div>
+                  {expanded ? (
+                    <div className="mt-3 flex flex-col gap-1 border-t border-white/10 pt-3">
+                      {busy && loaded.length === 0 ? (
+                        <p className="py-2 text-center text-xs text-[var(--text-muted)]">Loading tracks...</p>
+                      ) : loaded.length === 0 ? (
+                        <p className="py-2 text-center text-xs text-[var(--text-muted)]">No playable tracks in this playlist.</p>
+                      ) : (
+                        loaded.slice(0, 30).map((track, index) => (
+                          <div key={`${track.id}-${index}`} className="flex items-center gap-2 rounded-xl px-1 py-1.5 hover:bg-white/5">
+                            <button
+                              type="button"
+                              className="relative h-9 w-9 flex-shrink-0 overflow-hidden rounded-lg"
+                              onClick={() => handlePlay(track, loaded)}
+                              aria-label={`Play ${track.title}`}
+                            >
+                              <Cover src={track.coverArt} alt={track.title} className="h-9 w-9" rounded="rounded-lg" />
+                            </button>
+                            <div className="min-w-0 flex-1">
+                              <p className="truncate text-xs font-semibold">{track.title}</p>
+                              <p className="truncate text-[11px] text-[var(--text-muted)]">{track.artist}</p>
+                            </div>
+                            <span className="tabular-nums text-[10.5px] text-[var(--text-faint)]">
+                              {track.duration > 0 ? formatTime(track.duration) : ''}
+                            </span>
+                          </div>
+                        ))
+                      )}
+                    </div>
+                  ) : null}
+                </div>
+              );
+            })}
+          </div>
+        )
+      ) : null}
+
+      {!loading && submitted && !error && tab === 'artists' ? (
+        artists.length === 0 ? (
+          <SectionCard>
+            <div className="flex flex-col items-center gap-2 py-8 text-center">
+              <p className="text-sm font-semibold">No artists found</p>
+              <p className="max-w-sm text-xs leading-relaxed text-[var(--text-muted)]">
+                Try another artist name. Artist metadata comes from the Apple iTunes catalog.
+              </p>
+            </div>
+          </SectionCard>
+        ) : (
+          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+            {artists.map((artist) => {
+              const following = isFollowing(artist.name);
+              return (
+                <div key={artist.id} className="bg-zinc-900/60 border border-white/10 rounded-2xl p-4 text-center">
+                  <Cover
+                    src={artist.coverArt}
+                    alt={artist.name}
+                    className="mx-auto h-24 w-24 rounded-full"
+                    rounded="rounded-full"
+                  />
+                  <p className="mt-3 truncate text-sm font-bold">{artist.name}</p>
+                  <p className="truncate text-xs text-[var(--text-muted)]">{artist.genre || 'Artist'}</p>
+                  <div className="mt-3 flex flex-wrap items-center justify-center gap-2">
+                    <button type="button" className="btn btn-sm btn-primary" onClick={() => searchFor(artist.name)}>
+                      <Search size={13} /> Tracks
+                    </button>
+                    <button
+                      type="button"
+                      className={cx('btn btn-sm', following && 'btn-ghost')}
+                      onClick={() => toggleFollow(artist)}
+                    >
+                      {following ? <><Check size={13} /> Following</> : <><Plus size={13} /> Follow</>}
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )
+      ) : null}
+
+      {!loading && submitted && !error && tab === 'albums' ? (
+        albums.length === 0 ? (
+          <SectionCard>
+            <div className="flex flex-col items-center gap-2 py-8 text-center">
+              <p className="text-sm font-semibold">No albums found</p>
+              <p className="max-w-sm text-xs leading-relaxed text-[var(--text-muted)]">
+                Try another album or artist name. Album metadata comes from the Apple iTunes catalog.
+              </p>
+            </div>
+          </SectionCard>
+        ) : (
+          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+            {albums.map((album) => (
+              <div key={album.id} className="bg-zinc-900/60 border border-white/10 rounded-2xl p-4">
+                <Cover src={album.coverArt} alt={album.title} className="aspect-square w-full" />
+                <p className="mt-3 truncate text-sm font-bold">{album.title}</p>
+                <p className="truncate text-xs text-[var(--text-muted)]">
+                  {album.artist}
+                  {album.year ? ` \u00b7 ${album.year}` : ''}
+                </p>
+                <div className="mt-3 flex items-center gap-2">
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-primary"
+                    onClick={() => searchFor(`${album.artist} ${album.title}`)}
+                  >
+                    <Search size={13} /> Find tracks
+                  </button>
+                  {album.shareUrl ? (
+                    <a
+                      href={album.shareUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="icon-btn icon-btn-sm"
+                      title="Open in Apple Music"
+                      aria-label="Open in Apple Music"
+                    >
+                      <ExternalLink size={14} />
+                    </a>
+                  ) : null}
+                </div>
+              </div>
+            ))}
+          </div>
+        )
+      ) : null}
+    </div>
+  );
+}

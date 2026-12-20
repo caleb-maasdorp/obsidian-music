@@ -81,8 +81,13 @@ export function resolveApiUrl(path: string): string {
   return path;
 }
 
-/** Builds a same-origin proxied URL for streaming or fetching a remote resource. */
+/**
+ * Builds a same-origin proxied URL for streaming or fetching a remote resource.
+ * Same-server API stream paths (/api/soundcloud/stream, /api/audiomack/stream)
+ * are returned as-is so they are never wrapped inside the proxy.
+ */
 export function proxyUrl(url: string): string {
+  if (/^\/api\//.test(url)) return resolveApiUrl(url);
   return `${API_BASE}/api/proxy?url=${encodeURIComponent(url)}`;
 }
 

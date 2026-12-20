@@ -15,17 +15,7 @@ export type SourceAdapterType =
   | 'external-js';
 
 /** Top-level app views. */
-export type ViewId =
-  | 'home'
-  | 'library'
-  | 'ai'
-  | 'search'
-  | 'jamendo'
-  | 'soundcloud'
-  | 'internet-archive'
-  | 'subsonic'
-  | 'playlists'
-  | 'settings';
+export type ViewId = 'home' | 'search' | 'playlists' | 'library' | 'settings';
 
 /** Optional AI provider selected in Settings -> Modules & APIs. */
 export type AiProvider = 'builtin' | 'groq' | 'openrouter' | 'custom';
@@ -35,7 +25,6 @@ export type AiProvider = 'builtin' | 'groq' | 'openrouter' | 'custom';
  * local API server as X-* headers on every request (no server/.env editing).
  */
 export interface ApiSettings {
-  jamendoClientId: string;
   soundcloudEnabled: boolean;
   soundcloudClientId: string;
   aiProvider: AiProvider;
@@ -79,7 +68,7 @@ export interface Track {
   genre?: string;
   /** Data URI or remote URL for cover art. */
   coverArt: string;
-  /** Remote stream URL (Jamendo CDN, Internet Archive, Subsonic stream endpoint). */
+  /** Remote stream URL (SoundCloud / Audiomack stream endpoint or other remote source). */
   audioUrl?: string;
   /** Original filename for local files. */
   fileName?: string;
@@ -158,13 +147,14 @@ export interface HealthResponse {
   timestamp: number;
   version: string;
   services: {
-    jamendo: boolean;
-    jamendoCatalog?: boolean;
-    soundcloud?: boolean;
+    soundcloud: boolean;
     soundcloudPublic?: boolean;
+    audiomack?: boolean;
+    youtube?: boolean;
     ai: boolean;
     aiBuiltin?: boolean;
     lrclib?: boolean;
+    itunes?: boolean;
   };
   modes?: Record<string, string>;
 }

@@ -72,91 +72,59 @@ export async function searchAudiomack(query: string, page = 1, limit = 24): Prom
   };
 }
 
-/** YouTube search interface. */
-export interface YouTubeSearchResult {
-  kind?: string;
-  id?: {
-    kind?: string;
-    videoId?: string;
-  };
-  snippet?: {
-    publishedAt?: string;
-    channelId?: string;
-    title?: string;
-    description?: string;
-    thumbnails?: {
-      default?: {
-        url?: string;
-        width?: number;
-        height?: number;
-      };
-      medium?: {
-        url?: string;
-        width?: number;
-        height?: number;
-      };
-      high?: {
-        url?: string;
-        width?: number;
-        height?: number;
-      };
-    };
-    channelTitle?: string;
-    liveBroadcastContent?: string;
-  };
+/** Trending Audiomack tracks (normalized). */
+export async function getAudiomackTrending(limit = 12): Promise<Track[]> {
+  const data = await apiJson<AudiomackSearchResponse>(`/api/audiomack/trending?limit=${limit}`, {
+    timeoutMs: 30000,
+  });
+  const now = Date.now();
+  return (data.tracks ?? []).map((track, index) => normalizeAudiomackTrack(track, now + index));
 }
 
-/** YouTube search response. */
-export interface YouTubeSearchResponse {
-  kind: string;
-  etag: string;
-  pageInfo: {
-    totalResults: number;
-    resultsPerPage: number;
-  };
-  items: YouTubeSearchResult[];
+/** Shape returned by the server's keyless YouTube scraper. */
+interface ServerYouTubeTrack {
+  id?: string;
+  title?: string;
+  artist?: string;
+  album?: string;
+  duration?: number;
+  coverArt?: string;
+  sourceId?: string;
+  shareUrl?: string;
+  addedAt?: number;
 }
 
-/** Search YouTube videos by query. */
+/** Search YouTube videos (keyless, via the Obsidian API server). */
 export async function searchYouTube(query: string, page = 1, limit = 24): Promise<SearchResults> {
-  const apiKey = import.meta.env.VITE_YOUTUBE_API_KEY;
-  if (!apiKey) {
-    // YouTube API key not configured; return empty results
-    return { tracks: [], total: 0, page, totalPages: 1, source: 'youtube' };
-  }
   const params = new URLSearchParams({
-    key: apiKey,
     q: query,
-    part: 'snippet',
-    maxResults: String(limit),
-    type: 'video',
+    page: String(page),
+    limit: String(limit),
   });
-  const data = await apiJson<YouTubeSearchResponse>(`https://www.googleapis.com/youtube/v3/search?${params.toString()}`, {
-    timeoutMs: 15000,
-  });
-  const videos: Track[] = (data.items ?? []).map((item): Track => {
-    const videoId = item.id?.videoId;
-    const title = item.snippet?.title || 'Untitled';
-    const artist = ''; // YouTube doesn't provide artist in search results
+  const data = await apiJson<{ tracks?: ServerYouTubeTrack[]; total?: number }>(
+    `/api/youtube/search?${params.toString()}`,
+    { timeoutMs: 25000 },
+  );
+  const now = Date.now();
+  const tracks: Track[] = (data.tracks ?? []).map((item, index): Track => {
+    const videoId = (item.sourceId || item.id || '').replace(/^youtube:/, '');
     return {
-      id: `youtube:${videoId}`,
-      title,
-      artist,
-      album: 'YouTube',
-      duration: 0,
-      coverArt: item.snippet?.thumbnails?.high?.url || '',
+      id: item.id || `youtube:${videoId}`,
+      title: item.title?.trim() || 'Untitled',
+      artist: item.artist?.trim() || 'YouTube',
+      album: item.album || 'YouTube',
+      duration: Number(item.duration) || 0,
+      coverArt: item.coverArt || `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`,
       audioUrl: '',
       sourceId: videoId,
       source: 'youtube',
-      genre: '',
-      year: undefined,
-      shareUrl: '',
-      addedAt: Date.now(),
+      shareUrl: item.shareUrl || `https://www.youtube.com/watch?v=${videoId}`,
+      addedAt: item.addedAt ?? now + index,
     };
   });
-  const total = data.pageInfo?.totalResults ?? videos.length;
+  const total = Math.max(data.total ?? tracks.length, tracks.length);
   return {
-    tracks: videos as Track[],
+    tracks,
     total,
     page,
     totalPages: Math.max(1, Math.ceil(total / limit)),

@@ -38,8 +38,13 @@ function extFromMime(mime: string, fileName?: string): string {
   return 'mp3';
 }
 
-function isSubsonicSource(track: Track): boolean {
-  return track.source === 'subsonic' || track.source === 'navidrome' || track.source === 'soundcloud';
+function isApiStreamSource(track: Track): boolean {
+  return (
+    track.source === 'subsonic' ||
+    track.source === 'navidrome' ||
+    track.source === 'soundcloud' ||
+    track.source === 'audiomack'
+  );
 }
 
 /**
@@ -67,14 +72,14 @@ export async function fetchTrackAudio(track: Track): Promise<ResolvedAudio> {
     throw new Error('This track has no playable audio URL.');
   }
 
-  const subsonic = isSubsonicSource(track);
-  const primaryUrl = subsonic ? resolveApiUrl(track.audioUrl) : proxyUrl(track.audioUrl);
+  const apiStream = isApiStreamSource(track);
+  const primaryUrl = apiStream ? resolveApiUrl(track.audioUrl) : proxyUrl(track.audioUrl);
 
   let response: Response;
   try {
     response = await fetch(primaryUrl);
   } catch (error) {
-    if (!subsonic) throw error;
+    if (!apiStream) throw error;
     response = await fetch(proxyUrl(track.audioUrl));
   }
   if (!response.ok) {
@@ -217,10 +222,15 @@ export function buildServerDownloadUrl(track: Track): string | null {
     if (!id) return null;
     params.set('source', 'soundcloud');
     params.set('id', id);
+  } else if (track.source === 'audiomack') {
+    const id = (track.sourceId || track.id.replace(/^audiomack:/, '')).replace(/[^0-9]/g, '');
+    if (!id) return null;
+    params.set('source', 'audiomack');
+    params.set('id', id);
   } else {
     if (!track.audioUrl) return null;
     const url = resolveApiUrl(track.audioUrl);
-    if (!/^https?:\/\//i.test(url)) return null;
+    if (!/^https?:\/\//i.test(url) && !/^\/api\//.test(url)) return null;
     params.set('url', url);
   }
   return `${API_BASE}/api/download?${params.toString()}`;

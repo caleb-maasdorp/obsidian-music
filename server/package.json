@@ -2,7 +2,7 @@
   "name": "obsidian-music-server",
   "version": "1.1.0",
   "private": true,
-  "description": "Obsidian Music PWA API server - zero-config Jamendo catalog, SoundCloud Underground (progressive + HLS stitched streams), built-in AI Smart Mood playlist engine, ID3v2.3 tagged downloads, LRCLIB lyrics, Subsonic auth",
+  "description": "Obsidian Music PWA API server - SoundCloud Underground (progressive + HLS stitched streams), Audiomack signed streams, keyless YouTube search, Apple iTunes metadata enrichment, built-in AI Smart Mood playlist engine, ID3v2.3 tagged downloads and LRCLIB lyrics",
   "type": "module",
   "main": "index.ts",
   "engines": {

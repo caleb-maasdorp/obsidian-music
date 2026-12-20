@@ -3,8 +3,9 @@
  *
  * It requests nothing from Spotify: it accepts a user-supplied export of their own
  * library - an Exportify CSV (https://exportify.net) or a generic JSON export - and
- * turns it into a set of "wanted" entries. Entries are then matched against the
- * legal Creative Commons catalog (Jamendo) so the playlist can be rebuilt.
+ * turns it into a set of "wanted" entries. Entries are then matched against
+ * SoundCloud, Audiomack and YouTube (with iTunes metadata enrichment) so the
+ * playlist can be rebuilt.
  */
 
 import type { SpotifyEntry } from '../types';

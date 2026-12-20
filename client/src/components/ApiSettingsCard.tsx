@@ -3,15 +3,15 @@ import {
   Check,
   CircleAlert,
   CloudDownload,
-  ExternalLink,
+  Disc3,
   KeyRound,
   Loader2,
-  Radio,
+  MonitorPlay,
+  Music2,
   RefreshCw,
   RotateCcw,
   Save,
   Sparkles,
-  Users,
 } from 'lucide-react';
 import { getHealth } from '../api/ai';
 import { getErrorMessage } from '../api/base';
@@ -25,7 +25,7 @@ const AI_PROVIDERS: Array<{ id: AiProvider; label: string; description: string }
   {
     id: 'builtin',
     label: 'Free Built-in Mood Engine',
-    description: 'Smart Keyword & Mood Expansion - real Jamendo + SoundCloud tracks, zero API keys.',
+    description: 'Smart Keyword & Mood Expansion - real SoundCloud and Audiomack tracks, zero API keys.',
   },
   {
     id: 'groq',
@@ -81,7 +81,6 @@ export function ApiSettingsCard() {
 
   const handleSave = () => {
     const next: ApiSettings = {
-      jamendoClientId: draft.jamendoClientId.trim(),
       soundcloudEnabled: draft.soundcloudEnabled,
       soundcloudClientId: draft.soundcloudClientId.trim(),
       aiProvider: draft.aiProvider,
@@ -111,7 +110,6 @@ export function ApiSettingsCard() {
     void refreshHealth();
   };
 
-  const jamendoKeyActive = Boolean(draft.jamendoClientId.trim());
   const soundcloudActive = draft.soundcloudEnabled;
   const providerInfo = AI_PROVIDERS.find((item) => item.id === draft.aiProvider) ?? AI_PROVIDERS[0];
   const aiReady =
@@ -155,23 +153,32 @@ export function ApiSettingsCard() {
       </div>
 
       {/* Live module status */}
-      <div className="mt-4 grid gap-2 sm:grid-cols-3">
+      <div className="mt-4 grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
         <div className="rounded-xl border border-[var(--border)] bg-[var(--surface-2)] px-3 py-2.5">
           <p className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-[var(--text-faint)]">
-            <Radio size={13} /> Jamendo
+            <CloudDownload size={13} /> SoundCloud
           </p>
-          <p className={cx('mt-1 flex items-start gap-1.5 text-xs font-semibold leading-snug', statusTone(true))}>
-            <StatusDot ok />
-            {jamendoKeyActive ? 'Free key set - official API + fallback' : 'Built-in real catalog active'}
+          <p className={cx('mt-1 flex items-start gap-1.5 text-xs font-semibold leading-snug', statusTone(soundcloudActive))}>
+            <StatusDot ok={soundcloudActive} />
+            {soundcloudActive ? 'Underground & indie public streams' : 'Disabled'}
           </p>
         </div>
         <div className="rounded-xl border border-[var(--border)] bg-[var(--surface-2)] px-3 py-2.5">
           <p className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-[var(--text-faint)]">
-            <Users size={13} /> SoundCloud
+            <Music2 size={13} /> Audiomack
           </p>
-          <p className={cx('mt-1 flex items-start gap-1.5 text-xs font-semibold leading-snug', statusTone(soundcloudActive))}>
-            <StatusDot ok={soundcloudActive} />
-            {soundcloudActive ? 'Underground & Indie active (public catalog)' : 'Disabled'}
+          <p className={cx('mt-1 flex items-start gap-1.5 text-xs font-semibold leading-snug', statusTone(true))}>
+            <StatusDot ok />
+            Public signed streams (no key)
+          </p>
+        </div>
+        <div className="rounded-xl border border-[var(--border)] bg-[var(--surface-2)] px-3 py-2.5">
+          <p className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-[var(--text-faint)]">
+            <MonitorPlay size={13} /> YouTube
+          </p>
+          <p className={cx('mt-1 flex items-start gap-1.5 text-xs font-semibold leading-snug', statusTone(true))}>
+            <StatusDot ok />
+            Search + official video embed
           </p>
         </div>
         <div className="rounded-xl border border-[var(--border)] bg-[var(--surface-2)] px-3 py-2.5">
@@ -196,51 +203,16 @@ export function ApiSettingsCard() {
           </span>
           {health.modes ? (
             <span>
-              &middot; Jamendo: {health.modes.jamendo ?? 'ready'} &middot; SoundCloud: {health.modes.soundcloud ?? 'ready'}{' '}
-              &middot; AI: {health.modes.ai ?? 'ready'}
+              &middot; SoundCloud: {health.modes.soundcloud ?? 'ready'} &middot; Audiomack:{' '}
+              {health.modes.audiomack ?? 'ready'} &middot; YouTube: {health.modes.youtube ?? 'ready'}{' '}
+              &middot; Metadata: {health.modes.metadata ?? 'itunes'} &middot; Lyrics:{' '}
+              {health.modes.lyrics ?? 'lrclib'}
             </span>
           ) : null}
         </p>
       ) : null}
 
       <div className="mt-5 grid gap-4 lg:grid-cols-2">
-        {/* Jamendo */}
-        <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface-2)] p-4">
-          <div className="flex items-center gap-2">
-            <Radio size={16} className="text-[var(--accent)]" />
-            <h3 className="text-sm font-bold">Jamendo Client ID</h3>
-            <span className="chip chip-static ml-auto">Optional</span>
-          </div>
-          <p className="mt-1.5 text-xs leading-relaxed text-[var(--text-muted)]">
-            Works immediately without a key using the built-in real Creative Commons catalog. Add a
-            free client ID to query the official Jamendo API directly (thousands of tracks, with the
-            built-in catalog as automatic fallback).
-          </p>
-          <label className="label mt-3" htmlFor="api-jamendo-client-id">
-            Jamendo Client ID
-          </label>
-          <input
-            id="api-jamendo-client-id"
-            className="input"
-            value={draft.jamendoClientId}
-            onChange={(event) => patch({ jamendoClientId: event.target.value })}
-            placeholder="Built-in catalog active - paste a free key to use the live API"
-            autoComplete="off"
-            spellCheck={false}
-          />
-          <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-[var(--text-faint)]">
-            <a
-              href="https://developer.jamendo.com/"
-              target="_blank"
-              rel="noreferrer"
-              className="inline-flex items-center gap-1 font-semibold text-[var(--accent)] underline decoration-[var(--accent)]/40 underline-offset-2"
-            >
-              Get a free key at developer.jamendo.com <ExternalLink size={11} />
-            </a>
-            <span>1. Sign in &rarr; create an app &rarr; copy the Client ID &rarr; paste here &rarr; Save.</span>
-          </div>
-        </div>
-
         {/* SoundCloud */}
         <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface-2)] p-4">
           <div className="flex items-center gap-2">
@@ -289,6 +261,34 @@ export function ApiSettingsCard() {
           </p>
         </div>
 
+        {/* Zero-config catalogs */}
+        <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface-2)] p-4">
+          <div className="flex items-center gap-2">
+            <Disc3 size={16} className="text-[var(--accent)]" />
+            <h3 className="text-sm font-bold">Audiomack, YouTube &amp; Metadata</h3>
+            <span className="chip chip-static ml-auto">Zero-config</span>
+          </div>
+          <p className="mt-1.5 text-xs leading-relaxed text-[var(--text-muted)]">
+            Audiomack streams are signed automatically by the server. YouTube search and official
+            music videos work keylessly, and Apple iTunes provides album art, artists and album
+            metadata for enrichment and recommendations.
+          </p>
+          <ul className="mt-3 flex flex-col gap-1.5 text-[11px] leading-relaxed text-[var(--text-muted)]">
+            <li className="flex items-start gap-1.5">
+              <Check size={13} className="mt-0.5 flex-shrink-0 text-emerald-300" />
+              Spotify CSV / JSON recovery matches across SoundCloud, Audiomack and YouTube.
+            </li>
+            <li className="flex items-start gap-1.5">
+              <Check size={13} className="mt-0.5 flex-shrink-0 text-emerald-300" />
+              Lyrics come from LRCLIB with manual search and custom LRC support.
+            </li>
+            <li className="flex items-start gap-1.5">
+              <Check size={13} className="mt-0.5 flex-shrink-0 text-emerald-300" />
+              Tagged MP3 downloads embed metadata, cover art and lyrics.
+            </li>
+          </ul>
+        </div>
+
         {/* AI provider */}
         <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface-2)] p-4 lg:col-span-2">
           <div className="flex flex-wrap items-center gap-2">
@@ -298,9 +298,9 @@ export function ApiSettingsCard() {
           </div>
           <p className="mt-1.5 text-xs leading-relaxed text-[var(--text-muted)]">
             The built-in Smart Keyword &amp; Mood Expansion Engine turns any prompt into 15 curated
-            queries and resolves real playable tracks across Jamendo and SoundCloud with no API key. Add
-            an OpenAI-compatible provider below to enrich titles, descriptions and queries - if it ever
-            fails, the built-in engine takes over automatically.
+            queries and resolves real playable tracks across SoundCloud and Audiomack with no API key.
+            Add an OpenAI-compatible provider below to enrich titles, descriptions and queries - if
+            it ever fails, the built-in engine takes over automatically.
           </p>
 
           <div className="mt-3 grid gap-2 sm:grid-cols-2 xl:grid-cols-4">

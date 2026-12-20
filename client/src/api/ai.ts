@@ -2,11 +2,11 @@
  * Smart AI playlist generation + server health helpers.
  *
  * Playlists are generated server-side: the built-in Smart Keyword & Mood
- * Expansion Engine resolves real playable tracks across Jamendo and SoundCloud
- * with no API keys (or uses an optional OpenAI-compatible LLM from Settings).
+ * Expansion Engine resolves real playable tracks across SoundCloud and
+ * Audiomack with no API keys (or uses an optional OpenAI-compatible LLM from Settings).
  */
 
-import type { AiCandidate, HealthResponse, Track } from '../types';
+import type { AiCandidate, HealthResponse, SpotifyEntry, Track } from '../types';
 import { PLACEHOLDER_COVER } from '../utils/placeholder';
 import { apiJson, resolveApiUrl } from './base';
 
@@ -36,7 +36,7 @@ interface AiRemotePlaylistResponse {
   queries?: string[];
   ids?: string[];
   tracks?: RemoteAiTrack[];
-  stats?: { soundcloud?: number };
+  stats?: { soundcloud?: number; audiomack?: number };
 }
 
 export interface GeneratedPlaylist {
@@ -51,31 +51,49 @@ export interface GeneratedPlaylist {
 const VALID_SOURCES: ReadonlyArray<Track['source']> = [
   'local-device',
   'soundcloud',
-  'internet-archive',
+  'audiomack',
+  'youtube',
   'subsonic',
   'navidrome',
 ];
 
-function normalizeAiTrack(raw: RemoteAiTrack, index: number): Track | null {
+function normalizeRemoteTrack(raw: RemoteAiTrack, index: number): Track | null {
   if (!raw || !raw.title) return null;
   const rawId = raw.id || `${raw.source || 'remote'}:${raw.sourceId || index}`;
-  const guessedSource: Track['source'] = rawId.startsWith('soundcloud:')
-    ? 'soundcloud'
-    : 'soundcloud';
+  const guessedSource: Track['source'] =
+    rawId.startsWith('soundcloud:')
+      ? 'soundcloud'
+      : rawId.startsWith('audiomack:')
+        ? 'audiomack'
+        : rawId.startsWith('youtube:')
+          ? 'youtube'
+          : 'soundcloud';
   const source = VALID_SOURCES.includes(raw.source as Track['source'])
     ? (raw.source as Track['source'])
     : guessedSource;
   const sourceId = raw.sourceId || rawId.replace(/^[a-z-]+:/, '');
-  const audioUrl = raw.audioUrl || (source === 'soundcloud' ? `/api/soundcloud/stream?id=${sourceId}` : undefined);
-  if (!audioUrl) return null;
+  const fallbackAudioUrl =
+    source === 'soundcloud'
+      ? `/api/soundcloud/stream?id=${encodeURIComponent(sourceId)}`
+      : source === 'audiomack'
+        ? `/api/audiomack/stream?id=${encodeURIComponent(sourceId)}`
+        : undefined;
+  const audioUrl = raw.audioUrl || fallbackAudioUrl;
+  if (!audioUrl && source !== 'youtube') return null;
   return {
     id: rawId,
     title: raw.title.trim() || 'Untitled',
     artist: raw.artist?.trim() || 'Unknown Artist',
-    album: raw.album?.trim() || (source === 'soundcloud' ? 'SoundCloud Underground' : 'SoundCloud'),
+    album:
+      raw.album?.trim() ||
+      (source === 'soundcloud'
+        ? 'SoundCloud Underground'
+        : source === 'audiomack'
+          ? 'Audiomack'
+          : 'YouTube'),
     duration: Number(raw.duration) || 0,
     coverArt: raw.coverArt || PLACEHOLDER_COVER,
-    audioUrl: resolveApiUrl(audioUrl),
+    audioUrl: audioUrl ? resolveApiUrl(audioUrl) : undefined,
     source,
     sourceId,
     genre: raw.genre,
@@ -89,7 +107,7 @@ function normalizeAiTrack(raw: RemoteAiTrack, index: number): Track | null {
 /**
  * Generates a playlist of real remote tracks from a free-form prompt.
  * The `library` argument is kept for call-site compatibility; the server now
- * resolves tracks from Jamendo + SoundCloud directly.
+ * resolves tracks from SoundCloud + Audiomack directly.
  */
 export async function generateAiPlaylist(
   prompt: string,
@@ -99,11 +117,11 @@ export async function generateAiPlaylist(
   const data = await apiJson<AiRemotePlaylistResponse>('/api/ai/playlist', {
     method: 'POST',
     body: { prompt, count },
-    timeoutMs: 60000,
+    timeoutMs: 90000,
   });
 
   const tracks = (data.tracks ?? [])
-    .map((track, index) => normalizeAiTrack(track, index))
+    .map((track, index) => normalizeRemoteTrack(track, index))
     .filter((track): track is Track => Boolean(track));
 
   if (tracks.length === 0) {
@@ -113,11 +131,23 @@ export async function generateAiPlaylist(
   return {
     tracks,
     title: data.title?.trim() || `Smart Mix: ${prompt.slice(0, 40)}`,
-    reason: data.reason || data.description || 'Resolved from SoundCloud Underground.',
+    reason: data.reason || data.description || 'Resolved from SoundCloud and Audiomack.',
     fallback: data.fallback !== false,
     provider: data.provider || 'builtin',
     queries: data.queries ?? [],
   };
+}
+
+/** Matches one Spotify export entry across SoundCloud, Audiomack and YouTube using iTunes metadata. */
+export async function matchSpotifyEntry(entry: SpotifyEntry): Promise<Track | null> {
+  const params = new URLSearchParams({ title: entry.title, artist: entry.artist });
+  if (entry.album) params.set('album', entry.album);
+  const data = await apiJson<{ matched?: boolean; match?: RemoteAiTrack | null }>(
+    `/api/spotify/match?${params.toString()}`,
+    { timeoutMs: 30000 },
+  );
+  if (!data.matched || !data.match) return null;
+  return normalizeRemoteTrack(data.match, 0);
 }
 
 export async function getHealth(): Promise<HealthResponse> {

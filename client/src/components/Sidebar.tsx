@@ -1,12 +1,12 @@
 import {
   ChevronLeft,
   ChevronRight,
-  CloudDownload,
   Home,
   Library,
   ListMusic,
   Music2,
   PanelLeftClose,
+  Search,
   Settings,
   X,
   type LucideIcon,
@@ -23,9 +23,9 @@ interface NavItem {
 
 const NAV_ITEMS: NavItem[] = [
   { id: 'home', label: 'Home', icon: Home },
-  { id: 'library', label: 'Library', icon: Library },
-  { id: 'soundcloud', label: 'SoundCloud', icon: CloudDownload },
+  { id: 'search', label: 'Search', icon: Search },
   { id: 'playlists', label: 'Playlists', icon: ListMusic },
+  { id: 'library', label: 'Library', icon: Library },
   { id: 'settings', label: 'Settings', icon: Settings },
 ];
 
@@ -38,8 +38,6 @@ export function Sidebar() {
   const mobileOpen = useStore((state) => state.mobileSidebarOpen);
   const setMobileOpen = useStore((state) => state.setMobileSidebarOpen);
   const libraryCount = useStore((state) => state.library.length);
-  const soundcloudEnabled = useStore((state) => state.apiSettings.soundcloudEnabled);
-  const navItems = NAV_ITEMS.filter((item) => item.id !== 'soundcloud' || soundcloudEnabled);
 
   const go = (view: ViewId) => {
     setActiveView(view);
@@ -92,7 +90,7 @@ export function Sidebar() {
             Discover
           </p>
           <div className="flex flex-col gap-1">
-            {navItems.map((item) => {
+            {NAV_ITEMS.map((item) => {
               const Icon = item.icon;
               const active = activeView === item.id;
               return (
@@ -152,21 +150,6 @@ export function Sidebar() {
         </nav>
 
         <div className="border-t border-[var(--border)] px-3 py-3">
-          <button
-            type="button"
-            title="Settings"
-            onClick={() => go('settings')}
-            aria-current={activeView === 'settings' ? 'page' : undefined}
-            className={cx(
-              'nav-item sb-row',
-              activeView === 'settings' && 'active',
-              sidebarCollapsed && 'lg:justify-center lg:px-0',
-            )}
-          >
-            <Settings size={18} className="flex-shrink-0" />
-            <span className="sb-label flex-1 truncate">Settings</span>
-          </button>
-
           <button
             type="button"
             onClick={toggleSidebar}

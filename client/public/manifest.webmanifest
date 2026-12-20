@@ -1,7 +1,7 @@
 {
   "name": "Obsidian Music",
   "short_name": "Obsidian",
-  "description": "A glassy, offline-first PWA music player for your local library, Jamendo Creative Commons, Internet Archive and Subsonic/Navidrome.",
+  "description": "A glassy, offline-first PWA music player for your local library, SoundCloud, Audiomack, YouTube and Apple iTunes metadata.",
   "id": "/",
   "start_url": "/",
   "scope": "/",

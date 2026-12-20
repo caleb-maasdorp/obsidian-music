@@ -622,6 +622,75 @@ textarea.input {
   }
 }
 
+/* Full-screen Visuals: GPU-composited color orbs (transform/opacity only). */
+.fs-orb {
+  position: absolute;
+  border-radius: 9999px;
+  filter: blur(56px);
+  will-change: transform, opacity;
+  pointer-events: none;
+}
+
+.fs-orb-a {
+  animation: fs-orb-drift-a 16s ease-in-out infinite alternate;
+}
+
+.fs-orb-b {
+  animation: fs-orb-drift-b 20s ease-in-out infinite alternate;
+}
+
+.fs-orb-c {
+  animation: fs-orb-drift-c 24s ease-in-out infinite alternate;
+}
+
+@keyframes fs-orb-drift-a {
+  0% {
+    transform: translate3d(-8%, -6%, 0) scale(1);
+    opacity: 0.55;
+  }
+  100% {
+    transform: translate3d(10%, 8%, 0) scale(1.18);
+    opacity: 0.8;
+  }
+}
+
+@keyframes fs-orb-drift-b {
+  0% {
+    transform: translate3d(8%, 6%, 0) scale(1.1);
+    opacity: 0.45;
+  }
+  100% {
+    transform: translate3d(-10%, -8%, 0) scale(0.92);
+    opacity: 0.7;
+  }
+}
+
+@keyframes fs-orb-drift-c {
+  0% {
+    transform: translate3d(0%, 10%, 0) scale(0.95);
+    opacity: 0.4;
+  }
+  100% {
+    transform: translate3d(6%, -10%, 0) scale(1.15);
+    opacity: 0.65;
+  }
+}
+
+.fs-art-float {
+  animation: fs-art-float 7s ease-in-out infinite;
+  will-change: transform;
+}
+
+@keyframes fs-art-float {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0);
+  }
+  50% {
+    transform: translate3d(0, -10px, 0);
+  }
+}
+
 .player-bar {
   position: fixed;
   left: var(--sb-w);

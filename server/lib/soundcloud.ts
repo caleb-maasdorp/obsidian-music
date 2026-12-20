@@ -186,6 +186,16 @@ async function scGetJson<T>(
   return { data, clientId };
 }
 
+/** Calls a public api-v2 endpoint and returns its parsed JSON body. */
+export async function soundCloudApiGet<T>(
+  pathname: string,
+  params: Record<string, string | undefined> = {},
+  override = '',
+): Promise<T> {
+  const { data } = await scGetJson<T>(pathname, params, override);
+  return data;
+}
+
 function usableTranscodings(track: ScTrack): ScTranscoding[] {
   const list = track.media?.transcodings;
   if (!Array.isArray(list)) return [];
@@ -254,6 +264,14 @@ export interface SoundCloudSearchResult {
   fallback: boolean;
 }
 
+const NOISE_TITLE_PATTERN = /\b(type\s*beat|free\s*beat|instrumental|slowed|reverb|sped\s*up)\b/i;
+
+/** True when a title looks like a generic beat/instrumental edit that was not explicitly requested. */
+export function isNoiseTitle(title: string, query = ''): boolean {
+  if (!NOISE_TITLE_PATTERN.test(title)) return false;
+  return !NOISE_TITLE_PATTERN.test(query);
+}
+
 const searchCache = new Map<string, { value: SoundCloudSearchResult; at: number }>();
 const SEARCH_CACHE_TTL = 2 * 60 * 1000;
 
@@ -270,18 +288,21 @@ export async function searchSoundCloud(
   const cacheKey = `${q.toLowerCase()}|${safePage}|${safeLimit}|${override}`;
   const cached = searchCache.get(cacheKey);
   if (cached && Date.now() - cached.at < SEARCH_CACHE_TTL) return cached.value;
+  const requestedLimit = NOISE_TITLE_PATTERN.test(q) ? safeLimit : Math.min(50, safeLimit + 10);
   const { data } = await scGetJson<ScSearchPayload>(
     '/search/tracks',
     {
       q,
-      limit: String(safeLimit),
+      limit: String(requestedLimit),
       offset: String(offset),
       linked_partitioning: '1',
       access: 'playable,preview',
     },
     override,
   );
-  const collection = Array.isArray(data.collection) ? data.collection.filter(isPlayableTrack) : [];
+  const collection = Array.isArray(data.collection)
+    ? data.collection.filter((track) => isPlayableTrack(track) && !isNoiseTitle(track.title?.trim() || '', q))
+    : [];
   const seen = new Set<number>();
   const unique = collection.filter((track) => {
     const id = Number(track.id);
@@ -292,7 +313,9 @@ export async function searchSoundCloud(
   // Stable sort: progressive-MP3 tracks first (instant playback, ID3 downloads).
   const ordered = [...unique].sort((a, b) => Number(hasProgressive(b)) - Number(hasProgressive(a)));
   const now = Date.now();
-  const tracks = ordered.map((track, index) => soundCloudTrackToClient(track, now + index));
+  const tracks = ordered
+    .slice(0, safeLimit)
+    .map((track, index) => soundCloudTrackToClient(track, now + index));
   const declaredTotal = Number(data.total_results);
   const inferredTotal = data.next_href ? offset + safeLimit + 1 : offset + tracks.length;
   const total = Number.isFinite(declaredTotal) && declaredTotal > 0 ? Math.max(declaredTotal, offset + tracks.length) : inferredTotal;

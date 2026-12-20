@@ -2,9 +2,9 @@
  * Smart AI Playlist engine.
  *
  * - Built-in Smart Keyword & Mood Expansion Engine: turns any prompt into 15
- *   curated search queries, then resolves real playable tracks across the
- *   Jamendo Creative Commons catalog and SoundCloud Underground. Works with
- *   zero API keys and zero configuration.
+ *   curated search queries, then resolves real playable tracks across
+ *   SoundCloud Underground and Audiomack. Works with zero API keys and zero
+ *   configuration.
  * - Optional OpenAI-compatible LLM (Groq / OpenRouter / custom base URL /
  *   env LLM_*) enriches the title, description and search queries. If the
  *   LLM fails or no key is configured, the built-in engine is used instead.
@@ -19,17 +19,13 @@ import {
   tokenize,
   type ClientTrack,
 } from './common.ts';
-import {
-  jamendoResultToClientTrack,
-  MOOD_GENRES,
-  searchJamendoCatalog,
-  type JamendoTrackResult,
-} from './jamendo.ts';
 import { searchSoundCloud } from './soundcloud.ts';
+import { searchAudiomack } from './audiomack.ts';
 
 export interface AiRuntimeConfig {
   soundcloudEnabled: boolean;
   soundcloudClientId?: string;
+  audiomackEnabled?: boolean;
   aiProvider?: string;
   aiBaseUrl?: string;
   aiKey?: string;
@@ -96,7 +92,7 @@ const VIBE_EXPANSIONS: Record<string, string[]> = {
   reggae: ['reggae', 'dub', 'summer', 'dancehall'],
   tropical: ['tropical', 'summer', 'dance', 'pop'],
   cinematic: ['cinematic', 'soundtrack', 'orchestral', 'ambient'],
-  soundtrack: ['soundtrack', 'cinematic', 'epic', 'ambient'],
+  soundtrack: ['cinematic', 'soundtrack', 'epic', 'ambient'],
   morning: ['morning', 'acoustic', 'folk', 'happy'],
   rain: ['rainy', 'ambient', 'lo-fi', 'jazz'],
   rainy: ['rainy', 'ambient', 'lo-fi', 'jazz'],
@@ -135,21 +131,17 @@ export function buildSmartQueries(prompt: string): string[] {
   };
 
   if (core) add(core);
-
-  // Quote author-like prompts: keep the whole prompt as one query.
   if (prompt.trim().length <= 48) add(prompt.trim());
 
   const matchedVibes: string[] = [];
-  for (const [keyword, expansions] of Object.entries(VIBE_EXPANSIONS)) {
+  for (const keyword of Object.keys(VIBE_EXPANSIONS)) {
     if (normalized.includes(keyword)) matchedVibes.push(keyword);
   }
-  // Prefer long, specific vibe keywords first ("phonk", "underground", "synthwave").
   matchedVibes.sort((a, b) => b.length - a.length);
 
-  // Combine the core prompt with expansion terms, then add plain expansions.
   for (const keyword of matchedVibes) {
     const expansions = VIBE_EXPANSIONS[keyword] ?? [];
-    for (const expansion of expansions.slice(0, 3)) {
+    for (const expansion of expansions.slice(0, 4)) {
       if (core && !normalizeText(core).includes(normalizeText(expansion)) && expansion.split(' ').length <= 2) {
         add(`${core} ${expansion}`.split(' ').slice(0, 5).join(' '));
       }
@@ -157,12 +149,6 @@ export function buildSmartQueries(prompt: string): string[] {
     }
   }
 
-  for (const keyword of matchedVibes) {
-    const moods = MOOD_GENRES[keyword] ?? [];
-    for (const genre of moods) add(`${genre} ${keyword}`);
-  }
-
-  // Deterministic genre rotation fills the rest to exactly 15 queries.
   const seed = hashString(normalized || 'obsidian');
   const rotated = [...FALLBACK_GENRES].sort(
     (a, b) => hashString(`${seed}:${a}`) - hashString(`${seed}:${b}`),
@@ -185,8 +171,8 @@ export function buildSmartPlan(prompt: string): SmartPlan {
   const matched = Object.keys(VIBE_EXPANSIONS).filter((keyword) => normalized.includes(keyword));
   const queries = buildSmartQueries(prompt);
   const description = matched.length > 0
-    ? `Smart Mood Engine matched ${matched.slice(0, 5).join(', ')} and expanded your prompt into 15 curated search queries across Jamendo Creative Commons and SoundCloud Underground.`
-    : 'Smart Keyword & Mood Engine expanded your prompt into 15 curated search queries across Jamendo Creative Commons and SoundCloud Underground.';
+    ? `Smart Mood Engine matched ${matched.slice(0, 5).join(', ')} and expanded your prompt into 15 curated search queries across SoundCloud Underground and Audiomack.`
+    : 'Smart Keyword & Mood Engine expanded your prompt into 15 curated search queries across SoundCloud Underground and Audiomack.';
   return {
     title: buildSmartTitle(prompt),
     description,
@@ -250,7 +236,7 @@ export function resolveLlmConfig(cfg: AiRuntimeConfig): LlmConfig | null {
 async function requestLlmPlan(prompt: string, count: number, llm: LlmConfig): Promise<{ title: string; description: string; queries: string[] } | null> {
   const systemPrompt = [
     'You are an expert music curator for an underground and indie streaming app.',
-    'The app can search Jamendo (Creative Commons music) and SoundCloud (underground, indie and alternative tracks).',
+    'The app searches SoundCloud Underground and Audiomack for playable tracks.',
     'Respond with ONLY a JSON object, no markdown, using this exact shape:',
     '{"title":"short playlist title","description":"one sentence describing the vibe","queries":["..."]}',
     'queries must contain exactly 15 varied, short (2-5 words) search phrases that will surface real playable tracks matching the request.',
@@ -274,9 +260,7 @@ async function requestLlmPlan(prompt: string, count: number, llm: LlmConfig): Pr
     }),
     signal: AbortSignal.timeout(9000),
   });
-  if (!response.ok) {
-    throw new Error(`LLM endpoint responded with HTTP ${response.status}`);
-  }
+  if (!response.ok) throw new Error(`LLM endpoint responded with HTTP ${response.status}`);
   const data = (await response.json()) as { choices?: Array<{ message?: { content?: string } }> };
   const content = data.choices?.[0]?.message?.content ?? '';
   const match = content.match(/\{[\s\S]*\}/);
@@ -302,7 +286,7 @@ export interface AiPlaylistBuildResult {
   queries: string[];
   ids: string[];
   tracks: ClientTrack[];
-  stats: { jamendo: number; soundcloud: number; soundcloudEnabled: boolean; llmError?: string };
+  stats: { soundcloud: number; audiomack: number; soundcloudEnabled: boolean; audiomackEnabled: boolean; llmError?: string };
 }
 
 export async function buildAiPlaylist(
@@ -339,21 +323,31 @@ export async function buildAiPlaylist(
   }
 
   const queries = plan.queries;
-  const jamendoPools: JamendoTrackResult[][] = queries.map((query) => searchJamendoCatalog(query, 1, 10).tracks);
-
+  const audiomackEnabled = cfg.audiomackEnabled !== false;
   let soundcloudError: string | undefined;
+  let audiomackError: string | undefined;
+
   let soundcloudPools: ClientTrack[][] = queries.map(() => []);
   if (cfg.soundcloudEnabled) {
-    let errorSeen = false;
     soundcloudPools = await mapLimit(queries, 6, async (query) => {
       try {
         const result = await searchSoundCloud(query, 1, 6, cfg.soundcloudClientId ?? '');
         return result.tracks;
       } catch (error) {
-        if (!errorSeen) {
-          errorSeen = true;
-          soundcloudError = error instanceof Error ? error.message : 'SoundCloud search failed';
-        }
+        if (!soundcloudError) soundcloudError = error instanceof Error ? error.message : 'SoundCloud search failed';
+        return [] as ClientTrack[];
+      }
+    });
+  }
+
+  let audiomackPools: ClientTrack[][] = queries.map(() => []);
+  if (audiomackEnabled) {
+    audiomackPools = await mapLimit(queries, 3, async (query) => {
+      try {
+        const result = await searchAudiomack(query, 1, 6);
+        return result.tracks;
+      } catch (error) {
+        if (!audiomackError) audiomackError = error instanceof Error ? error.message : 'Audiomack search failed';
         return [] as ClientTrack[];
       }
     });
@@ -362,8 +356,8 @@ export async function buildAiPlaylist(
   const picked: ClientTrack[] = [];
   const usedIds = new Set<string>();
   const usedNames = new Set<string>();
-  let jamendoCount = 0;
   let soundcloudCount = 0;
+  let audiomackCount = 0;
 
   const take = (track: ClientTrack): boolean => {
     if (picked.length >= count) return true;
@@ -373,14 +367,16 @@ export async function buildAiPlaylist(
     usedIds.add(track.id);
     usedNames.add(nameKey);
     picked.push(track);
-    if (track.source === 'soundcloud') soundcloudCount += 1;
-    else jamendoCount += 1;
+    if (track.source === 'audiomack') audiomackCount += 1;
+    else soundcloudCount += 1;
     return true;
   };
 
-  // Round-robin across the 15 queries, alternating SoundCloud and Jamendo so
-  // the playlist feels curated rather than dominated by one catalog.
-  const maxPool = Math.max(0, ...soundcloudPools.map((pool) => pool.length), ...jamendoPools.map((pool) => pool.length));
+  const maxPool = Math.max(
+    0,
+    ...soundcloudPools.map((pool) => pool.length),
+    ...audiomackPools.map((pool) => pool.length),
+  );
   const now = Date.now();
   for (let index = 0; index < maxPool && picked.length < count; index += 1) {
     for (let q = 0; q < queries.length && picked.length < count; q += 1) {
@@ -389,32 +385,23 @@ export async function buildAiPlaylist(
         take({ ...scTrack, addedAt: now + picked.length });
         if (picked.length >= count) break;
       }
-      const jamResult = jamendoPools[q]?.[index];
-      if (jamResult) {
-        const track = jamendoResultToClientTrack(jamResult, picked.length);
-        track.addedAt = now + picked.length;
-        take(track);
+      const amTrack = audiomackPools[q]?.[index];
+      if (amTrack) {
+        take({ ...amTrack, addedAt: now + picked.length });
+        if (picked.length >= count) break;
       }
     }
   }
 
-  // Last-resort fill from the Jamendo catalog (works even if SoundCloud is down).
-  if (picked.length < count) {
-    const extra = searchJamendoCatalog(prompt, 1, 50).tracks;
-    for (const item of extra) {
-      if (picked.length >= count) break;
-      take(jamendoResultToClientTrack(item, picked.length));
-    }
-  }
-
   if (picked.length === 0) {
-    throw new Error(soundcloudError || 'No playable tracks could be resolved for this prompt.');
+    throw new Error(soundcloudError || audiomackError || 'No playable tracks could be resolved for this prompt.');
   }
 
   const stats: AiPlaylistBuildResult['stats'] = {
-    jamendo: jamendoCount,
     soundcloud: soundcloudCount,
+    audiomack: audiomackCount,
     soundcloudEnabled: cfg.soundcloudEnabled,
+    audiomackEnabled,
   };
   if (llmError) stats.llmError = llmError;
 

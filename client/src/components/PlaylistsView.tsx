@@ -17,10 +17,8 @@ import {
   Upload,
 } from 'lucide-react';
 import { useState, useRef, useMemo, type FormEvent } from 'react';
-import { generateAiPlaylist } from '../api/ai';
+import { generateAiPlaylist, matchSpotifyEntry } from '../api/ai';
 import { getErrorMessage } from '../api/base';
-import { searchSoundCloud } from '../api/soundcloud.adapter';
-import { searchAudiomack } from '../api/audiomack.adapter';
 import { useStore } from '../store';
 import type { SpotifyEntry, Track } from '../types';
 import { downloadPlaylistFiles } from '../utils/downloads';
@@ -33,22 +31,6 @@ interface MatchProgress {
   done: number;
   total: number;
   current: string;
-}
-
-function matchScore(entry: SpotifyEntry, candidate: { title: string; artist: string }): number {
-  const wantedTitle = normalizeForSearch(entry.title);
-  const wantedArtist = normalizeForSearch(entry.artist);
-  const title = normalizeForSearch(candidate.title);
-  const artist = normalizeForSearch(candidate.artist);
-  let score = 0;
-  if (title === wantedTitle) score += 5;
-  else if (title.includes(wantedTitle) || wantedTitle.includes(title)) score += 3;
-  if (artist && wantedArtist) {
-    if (artist === wantedArtist) score += 4;
-    else if (artist.includes(wantedArtist) || wantedArtist.includes(artist)) score += 2;
-    else if (wantedArtist.split(/[,&]/).some((part) => part.trim() && artist.includes(part.trim()))) score += 1;
-  }
-  return score;
 }
 
 export function PlaylistsView() {
@@ -180,77 +162,28 @@ export function PlaylistsView() {
     const limit = Math.min(recoverEntries.length, 40);
     const entries = recoverEntries.slice(0, limit);
     const matchedTracks: Array<{ entryIndex: number; track: Track }> = [];
+    const matchedSources = new Set<string>();
     setMatchProgress({ done: 0, total: entries.length, current: entries[0].title });
     setRecoverError(null);
-    let source: string | null = null;
 
     for (let index = 0; index < entries.length; index += 1) {
       const entry = entries[index];
       setMatchProgress({ done: index, total: entries.length, current: `${entry.title} - ${entry.artist}` });
-      let best: Track | null = null;
-      let bestScore = 0;
-
-      // 1. Try SoundCloud first
       try {
-        const result = await searchSoundCloud(`${entry.title} ${entry.artist}`, 1, 8);
-        for (const candidate of result.tracks) {
-          // Exclude type beat and instrumental
-          if (/\\btype beat\\b/i.test(candidate.title) || /\\binstrumental\\b/i.test(candidate.title)) continue;
-          const score = matchScore(entry, candidate);
-          if (score > bestScore) {
-            best = candidate;
-            source = 'soundcloud';
-            bestScore = score;
-          }
+        // Server resolves iTunes metadata then matches SoundCloud, Audiomack and YouTube.
+        const match = await matchSpotifyEntry(entry);
+        if (match) {
+          matchedTracks.push({ entryIndex: index, track: match });
+          if (match.source) matchedSources.add(match.source);
         }
       } catch {
-        // SoundCloud search failed; fall through to Audiomack
+        // A single failed lookup should not abort the whole recovery.
       }
-
-      // 2. Try Audiomack if SoundCloud didn't find a match
-      if (!best) {
-        try {
-          const result = await searchAudiomack(`${entry.title} ${entry.artist}`, 1, 8);
-          for (const candidate of result.tracks) {
-            // Exclude type beat and instrumental
-            if (/\\btype beat\\b/i.test(candidate.title) || /\\binstrumental\\b/i.test(candidate.title)) continue;
-            const score = matchScore(entry, candidate);
-            if (score > bestScore) {
-              best = candidate;
-              source = 'audiomack';
-              bestScore = score;
-            }
-          }
-        } catch {
-          // Audiomack search failed; fall through to YouTube
-        }
-      }
-
-      // 3. Fall back to YouTube if no SoundCloud or Audiomack match
-      if (!best) {
-        try {
-          const { searchYouTube } = await import('../api/audiomack.adapter');
-          const result = await searchYouTube(`${entry.title} ${entry.artist}`, 1, 8);
-          for (const candidate of result.tracks) {
-            // Exclude type beat and instrumental
-            if (/\\btype beat\\b/i.test(candidate.title) || /\\binstrumental\\b/i.test(candidate.title)) continue;
-            const score = matchScore(entry, candidate);
-            if (score > bestScore) {
-              best = candidate;
-              source = 'youtube';
-              bestScore = score;
-            }
-          }
-        } catch {
-          // YouTube search failed (or API key not configured); keep best as null
-        }
-      }
-
-      if (best && bestScore >= 3) matchedTracks.push({ entryIndex: index, track: best });
-      // Be gentle with the APIs.
-      if (index < entries.length - 1) await new Promise((resolve) => window.setTimeout(resolve, 180));
+      // Be gentle with the remote APIs.
+      if (index < entries.length - 1) await new Promise((resolve) => window.setTimeout(resolve, 120));
     }
 
+    const sourceSummary = Array.from(matchedSources).join(', ');
     setMatchProgress({ done: entries.length, total: entries.length, current: 'Saving playlist' });
     const matchedIds: Array<string | null> = entries.map(() => null);
     const tracksToAdd: Track[] = [];
@@ -271,7 +204,7 @@ export function PlaylistsView() {
     const title = recoverTitle.trim() || 'Recovered playlist';
     const id = createPlaylist({
       title,
-      description: `Recovered from ${recoverFile || 'a Spotify export'} - ${matchedTracks.length} of ${recoverEntries.length} tracks matched across SoundCloud & Audiomack${source ? ` (${source})` : ''}.`,
+      description: `Recovered from ${recoverFile || 'a Spotify export'} - ${matchedTracks.length} of ${recoverEntries.length} tracks matched across SoundCloud, Audiomack & YouTube${sourceSummary ? ` (${sourceSummary})` : ''}.`,
       trackIds: tracksToAdd.map((track) => track.id),
       source: 'imported',
       coverArt: tracksToAdd[0]?.coverArt,
@@ -461,7 +394,7 @@ export function PlaylistsView() {
               title={playlist.source === 'imported' ? 'No tracks matched yet' : 'This playlist is empty'}
               description={
                 playlist.source === 'imported'
-                  ? 'None of the exported Spotify tracks matched a free version on Jamendo. You can still add tracks from your library using the + button on any track row.'
+                  ? 'None of the exported Spotify tracks matched a free version on SoundCloud, Audiomack or YouTube. You can still add tracks from your library using the + button on any track row.'
                   : 'Add tracks from your library using the + (add to playlist) button on any track row, or generate a new playlist with AI.'
               }
             />
@@ -516,7 +449,7 @@ export function PlaylistsView() {
     <div>
       <PageHeader
         title="Playlists"
-        subtitle="Build playlists by hand, generate them with real Jamendo and SoundCloud tracks using the built-in AI Smart Engine, or recover a Spotify library by matching it against free, legal catalogs."
+        subtitle="Build playlists by hand, generate them with real SoundCloud and Audiomack tracks using the built-in AI Smart Engine, or recover a Spotify library by matching it against free, legal catalogs."
         icon={<ListMusic size={20} />}
         actions={
           <>
@@ -624,7 +557,7 @@ export function PlaylistsView() {
                   Exportify
                 </a>{' '}
                 as CSV (or use any Spotify JSON export) and upload it here. Each entry is matched to a free,
-                legal track on SoundCloud and Audiomack, and the matched tracks become a new playlist in your library. No
+                legal track on SoundCloud, Audiomack and YouTube, and the matched tracks become a new playlist in your library. No
                 Spotify account or stream is ever touched by Obsidian.
               </p>
             </div>
@@ -713,7 +646,7 @@ export function PlaylistsView() {
                   disabled={recoverEntries.length === 0}
                   onClick={() => void handleRecoverImport()}
                 >
-                  <Search size={15} /> Match on SoundCloud &amp; Audiomack
+                  <Search size={15} /> Match on SoundCloud, Audiomack &amp; YouTube
                 </button>
                 {recoverEntries.length > 0 ? (
                   <button

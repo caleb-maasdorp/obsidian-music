@@ -184,11 +184,16 @@ async function loadTrack(track: Track, token: number): Promise<void> {
 
     const isSubsonic = track.source === 'subsonic' || track.source === 'navidrome';
     const isSoundCloud = track.source === 'soundcloud';
+    const isAudiomack = track.source === 'audiomack';
     lastMeta = { token, track, usedDirect: isSubsonic, triedProxyFallback: false };
     if (isSubsonic) {
       applySource(track.audioUrl, true, token);
-    } else if (isSoundCloud) {
-      // Same-origin API stream (progressive MP3 or stitched fMP4) with Range support.
+    } else if (isSoundCloud || isAudiomack) {
+      // Same-origin API stream (progressive MP3/M4A or stitched fMP4) with Range support.
+      const resolved = resolveApiUrl(track.audioUrl);
+      const crossOrigin = /^https?:\/\//i.test(resolved) && !resolved.startsWith(window.location.origin);
+      applySource(resolved, crossOrigin, token);
+    } else if (/^\/api\//.test(track.audioUrl) || /^https?:\/\/[^/]+\/api\//i.test(track.audioUrl)) {
       applySource(resolveApiUrl(track.audioUrl), false, token);
     } else {
       applySource(proxyUrl(track.audioUrl), false, token);

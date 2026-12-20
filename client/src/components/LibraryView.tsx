@@ -217,11 +217,11 @@ export function LibraryView() {
                 <button type="button" className="btn btn-primary" onClick={() => inputRef.current?.click()}>
                   <FolderOpen size={16} /> Import audio files
                 </button>
-                <button type="button" className="btn" onClick={() => setActiveView('jamendo')}>
-                  Browse Jamendo
+                <button type="button" className="btn" onClick={() => setActiveView('search')}>
+                  Search SoundCloud, Audiomack &amp; YouTube
                 </button>
-                <button type="button" className="btn" onClick={() => setActiveView('internet-archive')}>
-                  Browse Internet Archive
+                <button type="button" className="btn" onClick={() => setActiveView('playlists')}>
+                  Create a playlist
                 </button>
               </div>
             }

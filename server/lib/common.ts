@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-/** Browser-like UA for public web catalog endpoints (SoundCloud, Jamendo CDN). */
+/** Browser-like UA for public web catalog endpoints (SoundCloud, Audiomack, YouTube, LRCLIB). */
 export const USER_AGENT =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36';
 
@@ -24,7 +24,7 @@ export function resolveDataDir(): string {
   ].filter(Boolean);
   for (const candidate of candidates) {
     try {
-      if (fs.existsSync(path.join(candidate, 'jamendo-fallback.json'))) return candidate;
+      if (fs.existsSync(candidate)) return candidate;
     } catch {
       // Try the next candidate.
     }
@@ -113,8 +113,8 @@ export async function mapLimit<T, R>(items: T[], limit: number, mapper: (item: T
 }
 
 /**
- * Track shape consumed by the Obsidian client. Returned by SoundCloud and AI
- * endpoints; Jamendo endpoints keep the official Jamendo API field names.
+ * Track shape consumed by the Obsidian client. Returned by SoundCloud,
+ * Audiomack, YouTube and AI playlist endpoints.
  */
 export interface ClientTrack {
   id: string;
@@ -124,7 +124,7 @@ export interface ClientTrack {
   duration: number;
   coverArt: string;
   audioUrl: string;
-  source: 'jamendo' | 'soundcloud' | 'internet-archive' | 'subsonic' | 'navidrome' | 'local-device';
+  source: 'soundcloud' | 'audiomack' | 'youtube' | 'internet-archive' | 'subsonic' | 'navidrome' | 'local-device';
   sourceId?: string;
   genre?: string;
   /** Full SoundCloud tag list (SoundCloud tracks only). */

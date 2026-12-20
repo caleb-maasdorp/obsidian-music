@@ -1,11 +1,12 @@
 import {
-  CloudDownload,
   Home,
   Library,
   ListMusic,
   Pause,
   Play,
+  Search,
   SkipForward,
+  Settings,
 } from 'lucide-react';
 import { useStore } from '../store';
 import type { ViewId } from '../types';
@@ -14,9 +15,10 @@ import { Cover } from './common';
 
 const TABS: Array<{ id: ViewId; label: string; icon: typeof Library }> = [
   { id: 'home', label: 'Home', icon: Home },
+  { id: 'search', label: 'Search', icon: Search },
   { id: 'library', label: 'Library', icon: Library },
-  { id: 'soundcloud', label: 'SoundCloud', icon: CloudDownload },
   { id: 'playlists', label: 'Playlists', icon: ListMusic },
+  { id: 'settings', label: 'Settings', icon: Settings },
 ];
 
 /** Compact now-playing bar + bottom tab bar, shown on phones (below md). */
