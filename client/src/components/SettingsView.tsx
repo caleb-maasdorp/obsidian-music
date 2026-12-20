@@ -29,7 +29,7 @@ const THEMES: Array<{ id: ThemeId; name: string; description: string; swatches: 
     id: 'obsidian',
     name: 'Obsidian Glass',
     description: 'Deep charcoal glass with an emerald glow.',
-    swatches: ['#0a0a0c', '#18181d', '#10b981'],
+    swatches: ['#09090b', '#18181d', '#10b981'],
   },
   {
     id: 'emerald',

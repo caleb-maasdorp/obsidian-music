@@ -58,7 +58,7 @@ export function PlayerBar() {
               type="button"
               onClick={() => setShowFullScreen(true)}
               aria-label="Open full-screen player"
-              className="relative h-14 w-14 flex-shrink-0 overflow-hidden rounded-xl"
+              className="relative h-14 w-14 flex-shrink-0 overflow-hidden rounded-xl border border-[var(--border)] shadow-lg transition-all duration-200 hover:-translate-y-0.5 hover:border-[var(--border-strong)] hover:shadow-xl active:scale-95"
               title="Open full-screen player"
             >
               <Cover src={track.coverArt} alt={track.album || track.title} className="h-14 w-14" />

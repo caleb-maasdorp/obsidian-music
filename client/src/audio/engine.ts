@@ -4,9 +4,13 @@
  * Owns the single HTMLAudioElement, the Web Audio 5-band EQ graph, MediaSession
  * integration and store subscriptions. Imported once from main.tsx via `initAudioEngine()`.
  *
- * Signal chain (created lazily the first time the EQ is switched on):
- *   <audio> -> MediaElementSource -> preamp GainNode -> [60Hz lowshelf, 230Hz peaking,
- *   910Hz peaking, 3.6kHz peaking, 14kHz highshelf] -> destination
+ * Signal chain (created lazily the first time the EQ or Studio Polish is switched on):
+ *   <audio> -> MediaElementSource -> preamp GainNode -> Studio Polish compressor ->
+ *   warm low-shelf -> [60Hz lowshelf, 230Hz peaking, 910Hz peaking, 3.6kHz peaking,
+ *   14kHz highshelf] -> destination
+ *
+ * Studio Polish bypass sets the compressor/filter nodes to transparent values
+ * (no graph rebuild), giving an instant hardware-style bypass for iOS background audio.
  *
  * Local and offline-cached tracks play from IndexedDB blobs (object URLs).
  * Remote catalogs play through the same-origin API proxy (Range-aware), which keeps
@@ -36,7 +40,10 @@ interface LoadMeta {
 let audio: HTMLAudioElement | null = null;
 let audioContext: AudioContext | null = null;
 let preampNode: GainNode | null = null;
+let compressorNode: DynamicsCompressorNode | null = null;
+let lowShelfNode: BiquadFilterNode | null = null;
 let filterNodes: BiquadFilterNode[] = [];
+let pendingSeekTo: number | null = null;
 let currentObjectUrl: string | null = null;
 let initialized = false;
 let loading = false;
@@ -67,7 +74,22 @@ function ensureAudioGraph(): boolean {
     preamp.gain.value = 1;
     source.connect(preamp);
 
-    let previous: AudioNode = preamp;
+    // Studio Polish chain: transparent until enabled.
+    const compressor = ctx.createDynamicsCompressor();
+    compressor.threshold.value = 0;
+    compressor.knee.value = 0;
+    compressor.ratio.value = 1;
+    compressor.attack.value = 0.003;
+    compressor.release.value = 0.25;
+    const lowShelf = ctx.createBiquadFilter();
+    lowShelf.type = 'lowshelf';
+    lowShelf.frequency.value = 120;
+    lowShelf.Q.value = 0.7;
+    lowShelf.gain.value = 0;
+    preamp.connect(compressor);
+    compressor.connect(lowShelf);
+
+    let previous: AudioNode = lowShelf;
     const filters = EQ_BANDS.map((band) => {
       const filter = ctx.createBiquadFilter();
       filter.type = band.type;
@@ -82,31 +104,37 @@ function ensureAudioGraph(): boolean {
 
     audioContext = ctx;
     preampNode = preamp;
+    compressorNode = compressor;
+    lowShelfNode = lowShelf;
     filterNodes = filters;
     return true;
   } catch (error) {
     console.warn('[engine] Web Audio graph unavailable, continuing without EQ:', error);
     audioContext = null;
     preampNode = null;
+    compressorNode = null;
+    lowShelfNode = null;
     filterNodes = [];
     return false;
   }
 }
 
-function applyEQ(): void {
+function applyDsp(): void {
   const state = useStore.getState();
-  const { eqEnabled, eqBands } = state.player;
+  const { eqEnabled, eqBands, studioPolish } = state.player;
+  const wantsDsp = eqEnabled || studioPolish;
 
-  if (eqEnabled && !audioContext) {
+  if (wantsDsp && !audioContext) {
     if (!ensureAudioGraph()) {
-      state.setEQEnabled(false);
-      state.notify('Web Audio equalizer is not supported in this browser.', 'error');
+      if (eqEnabled) state.setEQEnabled(false);
+      if (studioPolish) state.setStudioPolish(false);
+      state.notify('Web Audio enhancers are not supported in this browser.', 'error');
       return;
     }
   }
   if (!audioContext) return;
 
-  if (eqEnabled && audioContext.state === 'suspended') {
+  if (wantsDsp && audioContext.state === 'suspended') {
     void audioContext.resume().catch(() => undefined);
   }
   if (preampNode) preampNode.gain.value = eqEnabled ? dbToGain(eqBands.preamp) : 1;
@@ -114,6 +142,29 @@ function applyEQ(): void {
     const node = filterNodes[index];
     if (node) node.gain.value = eqEnabled ? eqBands[band.key] : 0;
   });
+
+  // Studio Polish: gentle glue compression + warm low-end shelf.
+  if (compressorNode) {
+    if (studioPolish) {
+      compressorNode.threshold.value = -20;
+      compressorNode.knee.value = 18;
+      compressorNode.ratio.value = 3.2;
+      compressorNode.attack.value = 0.008;
+      compressorNode.release.value = 0.24;
+    } else {
+      // Instant bypass without touching graph routing.
+      compressorNode.threshold.value = 0;
+      compressorNode.knee.value = 0;
+      compressorNode.ratio.value = 1;
+      compressorNode.attack.value = 0.003;
+      compressorNode.release.value = 0.25;
+    }
+  }
+  if (lowShelfNode) {
+    lowShelfNode.frequency.value = studioPolish ? 115 : 120;
+    lowShelfNode.Q.value = studioPolish ? 0.8 : 0.7;
+    lowShelfNode.gain.value = studioPolish ? 4.5 : 0;
+  }
 }
 
 // ===== Playback helpers =====
@@ -147,6 +198,8 @@ function applySource(src: string, crossOrigin: boolean, token: number): void {
   if (src.startsWith('blob:')) currentObjectUrl = src;
 
   loading = true;
+  const requestedStart = useStore.getState().player.currentTime;
+  pendingSeekTo = requestedStart > 0.05 ? requestedStart : null;
   if (crossOrigin) {
     audio.crossOrigin = 'anonymous';
   } else {
@@ -158,6 +211,7 @@ function applySource(src: string, crossOrigin: boolean, token: number): void {
   const player = useStore.getState().player;
   audio.volume = player.muted ? 0 : Math.min(1, Math.max(0, player.volume));
   audio.playbackRate = player.tempo;
+  if (audioContext) applyDsp();
 
   if (token === loadToken && player.isPlaying) safePlay();
 }
@@ -298,6 +352,18 @@ function attachAudioEvents(element: HTMLAudioElement): void {
     if (Number.isFinite(element.duration) && element.duration > 0) {
       useStore.getState().setDuration(element.duration);
     }
+    if (pendingSeekTo != null) {
+      const target = pendingSeekTo;
+      pendingSeekTo = null;
+      try {
+        const max = Number.isFinite(element.duration) && element.duration > 0 ? element.duration : target;
+        element.currentTime = Math.max(0, Math.min(target, max));
+        useStore.getState().setCurrentTime(element.currentTime);
+        updatePositionState();
+      } catch {
+        // Metadata may not be seekable yet; the next seek event will apply.
+      }
+    }
   });
 
   element.addEventListener('durationchange', () => {
@@ -311,8 +377,36 @@ function attachAudioEvents(element: HTMLAudioElement): void {
   });
 
   element.addEventListener('timeupdate', () => {
+    const state = useStore.getState();
+    const p = state.player;
+
+    // A-B section loop (enforced in the engine so it keeps working across UI modes).
+    if (
+      p.abLoopStart != null &&
+      p.abLoopEnd != null &&
+      p.abLoopEnd > p.abLoopStart + 0.25 &&
+      element.currentTime >= p.abLoopEnd - 0.02
+    ) {
+      try {
+        element.currentTime = p.abLoopStart;
+      } catch {
+        // Ignore seek races while loading.
+      }
+      state.setCurrentTime(p.abLoopStart);
+      updatePositionState();
+      return;
+    }
+
+    // 15-second Preview Drop: pause automatically at the stop point.
+    if (p.previewStopAt != null && element.currentTime >= p.previewStopAt - 0.02) {
+      state.setPlaying(false);
+      state.setCurrentTime(p.previewStopAt);
+      updatePositionState();
+      return;
+    }
+
     if (!element.seeking) {
-      useStore.getState().setCurrentTime(element.currentTime);
+      state.setCurrentTime(element.currentTime);
     }
     updatePositionState();
   });
@@ -388,7 +482,7 @@ function handleStoreChange(state: AppState, prev: AppState): void {
   } else if (player.isPlaying !== prevPlayer.isPlaying) {
     if (player.isPlaying) {
       if (audio.getAttribute('src')) {
-        if (player.eqEnabled) applyEQ();
+        if (player.eqEnabled || player.studioPolish) applyDsp();
         safePlay();
       }
     } else {
@@ -405,24 +499,27 @@ function handleStoreChange(state: AppState, prev: AppState): void {
   }
 
   if (player.seekNonce !== prevPlayer.seekNonce) {
+    const target = Math.min(
+      player.currentTime,
+      Number.isFinite(audio.duration) && audio.duration > 0 ? audio.duration : player.currentTime,
+    );
+    pendingSeekTo = target > 0.05 ? Math.max(0, target) : null;
     try {
-      const target = Math.min(
-        player.currentTime,
-        Number.isFinite(audio.duration) && audio.duration > 0 ? audio.duration : player.currentTime,
-      );
       audio.currentTime = Math.max(0, target);
+      if (audio.readyState >= 1) pendingSeekTo = null;
     } catch {
-      // Media not seekable yet (metadata still loading).
+      // Media not seekable yet; loadedmetadata applies pendingSeekTo.
     }
   }
 
-  if (player.eqEnabled !== prevPlayer.eqEnabled || player.eqBands !== prevPlayer.eqBands) {
-    // Only build/resume the graph on an explicit EQ toggle while paused, or while playing.
-    if (player.eqEnabled && !audioContext && !player.isPlaying) {
-      applyEQ();
-    } else if (audioContext) {
-      applyEQ();
-    }
+  if (
+    player.eqEnabled !== prevPlayer.eqEnabled ||
+    player.eqBands !== prevPlayer.eqBands ||
+    player.studioPolish !== prevPlayer.studioPolish
+  ) {
+    const wantsDsp = player.eqEnabled || player.studioPolish;
+    // Build the graph lazily on the first enhancer toggle; transparent values bypass it instantly.
+    if (wantsDsp || audioContext) applyDsp();
   }
 
   if (player.isPlaying !== prevPlayer.isPlaying && typeof navigator !== 'undefined' && 'mediaSession' in navigator) {

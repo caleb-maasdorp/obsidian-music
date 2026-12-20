@@ -1,5 +1,7 @@
-import { useCallback, useEffect, useMemo, useState, type CSSProperties } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type TouchEvent } from 'react';
 import {
+  BadgeCheck,
+  Camera,
   ChevronDown,
   CloudDownload,
   Disc3,
@@ -11,24 +13,30 @@ import {
   Pause,
   Pencil,
   Play,
+  Radio,
   Repeat,
   Repeat1,
+  Repeat2,
+  Save,
   Search,
   Shuffle,
   SkipBack,
   SkipForward,
+  Sparkles,
   Volume1,
   Volume2,
   VolumeX,
+  Waves,
   X,
 } from 'lucide-react';
 import { apiJson, getErrorMessage, proxyUrl } from '../api/base';
 import { useDownloadTrack, useOfflineCacheTrack, useTrackLyrics } from '../hooks';
 import { useStore } from '../store';
-import type { LyricsData, Track } from '../types';
+import type { EnrichedMetadata, LyricsData, Track } from '../types';
 import { cx, formatTime } from '../utils/format';
 import { setCachedLyrics } from '../utils/idb';
 import { lyricsCacheKey, parseLrc } from '../utils/lyrics';
+import { renderStoryCard } from '../utils/storyCard';
 import { Cover, EqBars, IconButton } from './common';
 import { LyricsSourceNote, LyricsView } from './LyricsView';
 
@@ -166,9 +174,15 @@ export function FullScreenPlayer() {
   const cycleRepeat = useStore((state) => state.cycleRepeat);
   const toggleLike = useStore((state) => state.toggleLike);
   const updateTrack = useStore((state) => state.updateTrack);
+  const setStudioPolish = useStore((state) => state.setStudioPolish);
+  const setABLoop = useStore((state) => state.setABLoop);
   const notify = useStore((state) => state.notify);
 
   const [mode, setMode] = useState<FsMode>('visuals');
+  const [vinyl, setVinyl] = useState(false);
+  const [metaView, setMetaView] = useState<'official' | 'upload'>('official');
+  const [enrichment, setEnrichment] = useState<EnrichedMetadata | null>(null);
+  const [enrichLoading, setEnrichLoading] = useState(false);
   const [palette, setPalette] = useState<string[]>(() => fallbackPalette('obsidian'));
   const track = player.currentTrack;
   const lyricsEnabled = open && Boolean(track) && mode === 'lyrics';
@@ -176,8 +190,8 @@ export function FullScreenPlayer() {
   const { busyId: downloadBusyId, download } = useDownloadTrack();
   const { busyId: cacheBusyId, cache } = useOfflineCacheTrack();
 
-  // Lyrics modals
-  const [modal, setModal] = useState<'none' | 'search' | 'custom'>('none');
+  // Lyrics + share modals
+  const [modal, setModal] = useState<'none' | 'search' | 'custom' | 'share'>('none');
   const [manualTrack, setManualTrack] = useState('');
   const [manualArtist, setManualArtist] = useState('');
   const [manualAlbum, setManualAlbum] = useState('');
@@ -187,6 +201,21 @@ export function FullScreenPlayer() {
   const [manualError, setManualError] = useState<string | null>(null);
   const [customText, setCustomText] = useState('');
   const [customError, setCustomError] = useState<string | null>(null);
+  const [shareReady, setShareReady] = useState(false);
+  const [shareBusy, setShareBusy] = useState(false);
+  const [shareError, setShareError] = useState<string | null>(null);
+  const shareCanvasRef = useRef<HTMLCanvasElement | null>(null);
+
+  // Swipe-down-to-close gesture (mobile) + video resume state.
+  const dragStartY = useRef<number | null>(null);
+  const dragYRef = useRef(0);
+  const [dragY, setDragY] = useState(0);
+  const videoResumeRef = useRef(false);
+
+  const updateDragY = (value: number) => {
+    dragYRef.current = value;
+    setDragY(value);
+  };
 
   // Music video
   const [videoId, setVideoId] = useState<string | null>(null);
@@ -198,8 +227,91 @@ export function FullScreenPlayer() {
     if (open) {
       setMode('visuals');
       setModal('none');
+      setVinyl(false);
+      setMetaView('official');
+      setShareReady(false);
+      setShareError(null);
+      videoResumeRef.current = false;
+      dragYRef.current = 0;
+      setDragY(0);
+      dragStartY.current = null;
     }
   }, [open, track?.id]);
+
+  // iTunes / Apple Music official metadata for the metadata pill.
+  useEffect(() => {
+    if (!open || !track) {
+      setEnrichment(null);
+      setEnrichLoading(false);
+      return;
+    }
+    const artist = (track.artist || '').trim();
+    const title = (track.title || '').trim();
+    if (!artist || !title || artist === 'Unknown Artist') {
+      setEnrichment(null);
+      setEnrichLoading(false);
+      return;
+    }
+    let cancelled = false;
+    setEnrichment(null);
+    setEnrichLoading(true);
+    const params = new URLSearchParams({ artist, title });
+    const album = (track.album || '').trim();
+    if (album && !['Unknown Album', 'SoundCloud Underground', 'Audiomack', 'YouTube', 'YouTube Music'].includes(album)) {
+      params.set('album', album);
+    }
+    apiJson<EnrichedMetadata>(`/api/metadata/enrich?${params.toString()}`, { timeoutMs: 22000 })
+      .then((data) => {
+        if (!cancelled) setEnrichment(data);
+      })
+      .catch(() => {
+        if (!cancelled) setEnrichment(null);
+      })
+      .finally(() => {
+        if (!cancelled) setEnrichLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [open, track?.id, track?.artist, track?.title, track?.album]);
+
+  // Render the 9:16 story Share Card when its modal opens.
+  useEffect(() => {
+    if (modal !== 'share' || !track) return;
+    const canvas = shareCanvasRef.current;
+    if (!canvas) return;
+    let cancelled = false;
+    setShareReady(false);
+    setShareError(null);
+    setShareBusy(true);
+    const year =
+      track.year ??
+      enrichment?.year ??
+      (enrichment?.releaseDate ? Number(enrichment.releaseDate.slice(0, 4)) || undefined : undefined);
+    void renderStoryCard(
+      canvas,
+      {
+        title: track.title,
+        artist: track.artist,
+        album: track.album && track.album !== 'Unknown Album' ? track.album : undefined,
+        year: Number.isFinite(year) ? year : undefined,
+        coverArt: track.coverArt || enrichment?.artworkFull,
+      },
+      palette,
+    )
+      .then(() => {
+        if (!cancelled) setShareReady(true);
+      })
+      .catch((error: unknown) => {
+        if (!cancelled) setShareError(getErrorMessage(error));
+      })
+      .finally(() => {
+        if (!cancelled) setShareBusy(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [modal, track, palette, enrichment?.year, enrichment?.releaseDate, enrichment?.artworkFull]);
 
   // Extract dominant colors from the album art.
   useEffect(() => {
@@ -237,16 +349,13 @@ export function FullScreenPlayer() {
     setVideoId(null);
     setVideoError(null);
     const query = `${track.artist} ${track.title} Official Music Video`;
-    apiJson<{ tracks?: Array<{ sourceId?: string; id?: string }> }>(
-      `/api/youtube/search?q=${encodeURIComponent(query)}&limit=5`,
+    apiJson<{ videoId?: string; title?: string }>(
+      `/api/youtube/video?q=${encodeURIComponent(query)}`,
       { timeoutMs: 25000 },
     )
       .then((data) => {
         if (cancelled) return;
-        const first = (data.tracks ?? [])
-          .map((item) => (item.sourceId || item.id || '').replace(/^youtube:/, ''))
-          .find((id) => Boolean(id));
-        if (first) setVideoId(first);
+        if (data.videoId) setVideoId(data.videoId);
         else setVideoError('No music video found for this track.');
       })
       .catch((error: unknown) => {
@@ -344,8 +453,96 @@ export function FullScreenPlayer() {
   };
 
   const switchMode = (nextMode: FsMode) => {
-    if (nextMode === 'video') setPlaying(false);
+    if (nextMode === mode) return;
+    if (nextMode === 'video') {
+      videoResumeRef.current = player.isPlaying;
+      setPlaying(false);
+    } else if (mode === 'video') {
+      if (videoResumeRef.current) setPlaying(true);
+      videoResumeRef.current = false;
+    }
     setMode(nextMode);
+  };
+
+  // ===== A-B section loop =====
+  const abStart = player.abLoopStart;
+  const abEnd = player.abLoopEnd;
+  const abActive = abStart != null && abEnd != null;
+  const cycleABLoop = () => {
+    if (!track) return;
+    const now = Number(player.currentTime.toFixed(2));
+    if (abStart == null) {
+      setABLoop(now, null);
+      notify(`A-B loop: A set at ${formatTime(now)}. Tap again to set B.`, 'info');
+    } else if (abEnd == null) {
+      if (now <= abStart + 0.5) {
+        notify('Play a little further past A before setting B.', 'info');
+        return;
+      }
+      setABLoop(abStart, now);
+      notify(`A-B loop active: ${formatTime(abStart)} - ${formatTime(now)}.`, 'success');
+    } else {
+      setABLoop(null, null);
+      notify('A-B loop cleared.', 'info');
+    }
+  };
+  const abLabel =
+    abStart == null
+      ? 'Set A-B Loop'
+      : abEnd == null
+        ? `Set B (A ${formatTime(abStart)})`
+        : `Loop ${formatTime(abStart)}-${formatTime(abEnd)}`;
+
+  // ===== Share Card save =====
+  const saveShareCard = () => {
+    const canvas = shareCanvasRef.current;
+    if (!canvas || !track || !shareReady) return;
+    try {
+      const dataUrl = canvas.toDataURL('image/png');
+      const link = document.createElement('a');
+      const safeName = `${track.artist} - ${track.title} - 8SPINE Story`.replace(/[\\/:*?"<>|]+/g, ' ').trim();
+      link.href = dataUrl;
+      link.download = `${safeName || '8spine-story'}.png`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      notify('Share card saved as PNG.', 'success');
+    } catch (error) {
+      notify(getErrorMessage(error), 'error');
+    }
+  };
+
+  // ===== Swipe down to close (touch) =====
+  const handleTouchStart = (event: TouchEvent<HTMLElement>) => {
+    if (modal !== 'none' || event.touches.length !== 1) return;
+    const target = event.target as HTMLElement | null;
+    if (target && target.closest('input, textarea, select, [data-no-swipe]')) return;
+    dragStartY.current = event.touches[0].clientY;
+  };
+  const handleTouchMove = (event: TouchEvent<HTMLElement>) => {
+    if (dragStartY.current == null || event.touches.length !== 1) return;
+    const delta = event.touches[0].clientY - dragStartY.current;
+    if (delta <= 0) {
+      if (dragYRef.current !== 0) updateDragY(0);
+      return;
+    }
+    const target = event.target as HTMLElement | null;
+    const scroller = target?.closest('.scroll-area') as HTMLElement | null;
+    if (scroller && scroller.scrollTop > 0) {
+      if (dragYRef.current !== 0) updateDragY(0);
+      return;
+    }
+    updateDragY(Math.min(delta * 0.85, 340));
+  };
+  const handleTouchEnd = () => {
+    if (dragStartY.current == null) return;
+    dragStartY.current = null;
+    if (dragYRef.current > 110) {
+      updateDragY(0);
+      setShowFullScreen(false);
+    } else if (dragYRef.current !== 0) {
+      updateDragY(0);
+    }
   };
 
   const colorA = palette[0] ?? 'rgb(16, 185, 129)';
@@ -363,6 +560,24 @@ export function FullScreenPlayer() {
     [colorA, colorB, colorC, colorD],
   );
 
+  const sourceLabel = track
+    ? track.source === 'local-device'
+      ? 'Local device file'
+      : track.source === 'soundcloud'
+        ? 'SoundCloud underground upload'
+        : track.source === 'audiomack'
+          ? 'Audiomack upload'
+          : track.source === 'youtube'
+            ? 'YouTube'
+            : 'Original upload'
+    : '';
+  const officialYear =
+    enrichment?.year ??
+    (enrichment?.releaseDate ? Number(enrichment.releaseDate.slice(0, 4)) || undefined : undefined);
+  const ringText = track
+    ? `8SPINE \u00b7 ${track.title} \u00b7 ${track.artist} \u00b7 `.toUpperCase().slice(0, 64)
+    : '';
+
   if (!open) return null;
 
   const duration = player.duration > 0 ? player.duration : track?.duration ?? 0;
@@ -376,55 +591,46 @@ export function FullScreenPlayer() {
   const VolumeIcon = player.muted || player.volume === 0 ? VolumeX : player.volume < 0.5 ? Volume1 : Volume2;
 
   return (
-    <section className="fullscreen-player" aria-label="Full-screen player" role="dialog" aria-modal="true">
+    <section
+      className="fullscreen-player"
+      aria-label="Full-screen player"
+      role="dialog"
+      aria-modal="true"
+      onTouchStart={handleTouchStart}
+      onTouchMove={handleTouchMove}
+      onTouchEnd={handleTouchEnd}
+      onTouchCancel={handleTouchEnd}
+      style={{
+        transform: dragY > 0 ? `translate3d(0, ${dragY}px, 0)` : undefined,
+        transition: dragY > 0 ? 'none' : 'transform 0.24s cubic-bezier(0.22, 1, 0.36, 1)',
+      }}
+    >
       {/* Adaptive color background derived from the album art */}
       {track ? (
         <div className="pointer-events-none absolute inset-0 overflow-hidden" aria-hidden="true">
-          {mode === 'visuals' ? (
-            <>
-              <div
-                className="fs-orb fs-orb-a left-[-18%] top-[-16%] h-[62vh] w-[62vh]"
-                style={orbStyle.a}
-              />
-              <div
-                className="fs-orb fs-orb-b right-[-20%] top-[2%] h-[56vh] w-[56vh]"
-                style={orbStyle.b}
-              />
-              <div
-                className="fs-orb fs-orb-c bottom-[-22%] left-[8%] h-[58vh] w-[58vh]"
-                style={orbStyle.c}
-              />
-              <div
-                className="fs-orb fs-orb-c bottom-[-10%] right-[2%] h-[42vh] w-[42vh] [animation-delay:-8s]"
-                style={orbStyle.d}
-              />
-              <div
-                className="absolute inset-0"
-                style={{
-                  WebkitBackdropFilter: 'blur(40px) saturate(140%)',
-                  backdropFilter: 'blur(40px) saturate(140%)',
-                }}
-              />
-            </>
-          ) : (
-            <>
-              <img src={track.coverArt} alt="" className="absolute left-1/2 top-[-12%] h-[62%] w-[130%] -translate-x-1/2 scale-110 object-cover opacity-20 blur-3xl saturate-150" />
-              <div
-                className="absolute -left-24 top-1/4 h-[46vh] w-[46vh] rounded-full opacity-35 blur-[90px]"
-                style={{ backgroundColor: colorA }}
-              />
-              <div
-                className="absolute -right-24 bottom-1/4 h-[42vh] w-[42vh] rounded-full opacity-30 blur-[90px]"
-                style={{ backgroundColor: colorB }}
-              />
-            </>
-          )}
+          <div className="fs-orb fs-orb-a left-[-18%] top-[-16%] h-[62vh] w-[62vh]" style={orbStyle.a} />
+          <div className="fs-orb fs-orb-b right-[-20%] top-[2%] h-[56vh] w-[56vh]" style={orbStyle.b} />
+          <div className="fs-orb fs-orb-c bottom-[-22%] left-[8%] h-[58vh] w-[58vh]" style={orbStyle.c} />
+          <div
+            className="fs-orb fs-orb-c bottom-[-10%] right-[2%] h-[42vh] w-[42vh] [animation-delay:-8s]"
+            style={orbStyle.d}
+          />
+          <div className="fs-frost absolute inset-0" />
           <div
             className="absolute inset-0"
-            style={{ backgroundImage: 'linear-gradient(to bottom, rgba(5,5,8,0.25) 0%, var(--bg) 86%, var(--bg) 100%)' }}
+            style={{
+              backgroundImage:
+                'linear-gradient(to bottom, rgba(5,5,8,0.2) 0%, rgba(9,9,11,0.62) 52%, var(--bg) 100%)',
+            }}
           />
         </div>
       ) : null}
+
+      {/* Swipe-down grab handle */}
+      <div
+        className="pointer-events-none absolute left-1/2 top-[max(6px,env(safe-area-inset-top))] z-20 h-1 w-10 -translate-x-1/2 rounded-full bg-white/25"
+        aria-hidden="true"
+      />
 
       {/* Header */}
       <header className="relative z-10 flex flex-shrink-0 items-center gap-2 px-4 pb-2 pt-[max(14px,env(safe-area-inset-top))] sm:px-6">
@@ -499,24 +705,61 @@ export function FullScreenPlayer() {
               <div className="my-auto flex w-full max-w-md flex-col items-center">
                 <div className="fs-art-float relative">
                   <div
-                    className="absolute -inset-5 rounded-[40px] opacity-65 blur-3xl"
-                    style={{ background: `linear-gradient(135deg, ${colorA}, ${colorB} 55%, transparent 85%)` }}
+                    className="absolute -inset-5 rounded-[40px] blur-3xl transition-opacity duration-700"
+                    style={{
+                      background: `linear-gradient(135deg, ${colorA}, ${colorB} 55%, transparent 85%)`,
+                      opacity: player.isPlaying ? 0.85 : 0.42,
+                    }}
                     aria-hidden="true"
                   />
-                  <div
-                    className={cx(
-                      'relative aspect-square w-[min(64vw,276px)] overflow-hidden rounded-[28px] border border-white/15 bg-black/30',
-                      player.isPlaying && 'fs-art-playing',
-                    )}
-                    style={{ boxShadow: `0 30px 80px -18px ${colorA}, 0 0 0 1px rgba(255,255,255,0.06) inset` }}
-                  >
-                    <Cover
-                      src={track.coverArt}
-                      alt={track.album || track.title}
-                      rounded="rounded-[28px]"
-                      className="h-full w-full"
-                    />
-                  </div>
+                  {vinyl ? (
+                    <div
+                      className={cx(
+                        'vinyl-shell fs-art-scale relative aspect-square w-[min(68vw,286px)]',
+                        player.isPlaying && 'fs-art-playing',
+                      )}
+                      style={{ boxShadow: `0 34px 90px -24px ${colorA}, 0 0 0 1px rgba(255,255,255,0.12) inset` }}
+                    >
+                      <div className={cx('absolute inset-0', player.isPlaying && 'vinyl-spin')}>
+                        <div className="vinyl-grooves" />
+                        <svg viewBox="0 0 200 200" className="absolute inset-0 h-full w-full" aria-hidden="true">
+                          <defs>
+                            <path
+                              id="eight-spine-vinyl-ring"
+                              d="M 100,100 m -82,0 a 82,82 0 1,1 164,0 a 82,82 0 1,1 -164,0"
+                            />
+                          </defs>
+                          <text fill="rgba(255,255,255,0.34)" fontSize="6.4" fontWeight="700" letterSpacing="2.2">
+                            <textPath href="#eight-spine-vinyl-ring">{ringText}</textPath>
+                          </text>
+                        </svg>
+                        <div className="absolute inset-[29%] overflow-hidden rounded-full border border-white/20 shadow-2xl">
+                          <Cover
+                            src={track.coverArt}
+                            alt={track.album || track.title}
+                            rounded="rounded-full"
+                            className="h-full w-full"
+                          />
+                        </div>
+                        <div className="absolute left-1/2 top-1/2 h-5 w-5 -translate-x-1/2 -translate-y-1/2 rounded-full border border-white/25 bg-[var(--bg)]" />
+                      </div>
+                    </div>
+                  ) : (
+                    <div
+                      className={cx(
+                        'fs-art-scale relative aspect-square w-[min(64vw,276px)] overflow-hidden rounded-[28px] border border-white/15 bg-black/30',
+                        player.isPlaying && 'fs-art-playing',
+                      )}
+                      style={{ boxShadow: `0 30px 80px -18px ${colorA}, 0 0 0 1px rgba(255,255,255,0.06) inset` }}
+                    >
+                      <Cover
+                        src={track.coverArt}
+                        alt={track.album || track.title}
+                        rounded="rounded-[28px]"
+                        className="h-full w-full"
+                      />
+                    </div>
+                  )}
                 </div>
 
                 <div className="mt-6 w-full text-center">
@@ -527,14 +770,49 @@ export function FullScreenPlayer() {
                     {track.artist}
                     {track.album && track.album !== 'Unknown Album' ? ` \u00b7 ${track.album}` : ''}
                   </p>
+
+                  <div className="mt-3 flex flex-col items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => setMetaView((current) => (current === 'official' ? 'upload' : 'official'))}
+                      className={cx('chip', metaView === 'official' && 'active')}
+                      title="Toggle between official studio metadata and the original underground upload"
+                      aria-label="Toggle metadata source"
+                    >
+                      {metaView === 'official' ? <BadgeCheck size={13} /> : <Radio size={13} />}
+                      {metaView === 'official' ? 'Official Studio Metadata' : 'Original Underground Upload'}
+                    </button>
+                    <p className="min-h-[16px] max-w-sm truncate text-[11px] font-medium text-[var(--text-faint)]">
+                      {metaView === 'official' ? (
+                        enrichLoading ? (
+                          'Checking Apple Music catalog...'
+                        ) : enrichment?.enriched ? (
+                          <>
+                            {enrichment.officialArtist || track.artist}
+                            {' \u00b7 '}
+                            {enrichment.officialAlbum || 'Single'}
+                            {officialYear ? ` \u00b7 ${officialYear}` : ''}
+                            {enrichment.genre ? ` \u00b7 ${enrichment.genre}` : ''}
+                          </>
+                        ) : (
+                          'No official studio match \u2014 showing original upload details.'
+                        )
+                      ) : (
+                        <>
+                          {track.artist} {' \u00b7 '} {track.album || 'Unknown Album'}
+                          {track.year ? ` \u00b7 ${track.year}` : ''} {' \u00b7 '} {sourceLabel}
+                        </>
+                      )}
+                    </p>
+                  </div>
                 </div>
 
-                <div className="mt-3 flex items-center justify-center gap-1.5">
+                <div className="mt-3 flex flex-wrap items-center justify-center gap-1.5">
                   <button
                     type="button"
                     onClick={() => toggleLike(track.id)}
                     aria-pressed={liked}
-                    className={cx('chip', liked && 'active')}
+                    className={cx('chip active:scale-95', liked && 'active')}
                     title={liked ? 'Remove from Liked' : 'Add to Liked'}
                   >
                     <Heart size={13} fill={liked ? 'currentColor' : 'none'} />
@@ -542,7 +820,7 @@ export function FullScreenPlayer() {
                   </button>
                   <button
                     type="button"
-                    className="chip"
+                    className="chip active:scale-95"
                     disabled={downloading}
                     onClick={() => void download(track)}
                     title="Download tagged audio file"
@@ -553,7 +831,7 @@ export function FullScreenPlayer() {
                   {!offline ? (
                     <button
                       type="button"
-                      className="chip"
+                      className="chip active:scale-95"
                       disabled={caching}
                       onClick={() => void cache(track)}
                       title="Save for offline playback"
@@ -570,6 +848,15 @@ export function FullScreenPlayer() {
                       <CloudDownload size={13} /> Saved offline
                     </span>
                   )}
+                  <button
+                    type="button"
+                    onClick={() => setVinyl((current) => !current)}
+                    aria-pressed={vinyl}
+                    className={cx('chip active:scale-95', vinyl && 'active')}
+                    title="Toggle the 8SPINE spinning glass vinyl disc"
+                  >
+                    <Disc3 size={13} /> {vinyl ? 'Glass Vinyl' : '8SPINE Vinyl'}
+                  </button>
                 </div>
               </div>
             </div>
@@ -723,6 +1010,49 @@ export function FullScreenPlayer() {
                 </IconButton>
               </div>
 
+              {/* Studio tools: A-B loop, Studio Polish, Share Card */}
+              <div className="mt-2 flex flex-wrap items-center justify-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={cycleABLoop}
+                  className={cx('chip active:scale-95', abStart != null && 'active')}
+                  title="Loop a section: tap to set A, tap again to set B, tap to clear"
+                  aria-pressed={abActive}
+                >
+                  <Repeat2 size={13} /> {abLabel}
+                </button>
+                {abActive ? (
+                  <button
+                    type="button"
+                    className="chip active:scale-95"
+                    onClick={() => setABLoop(null, null)}
+                    title="Clear A-B loop"
+                  >
+                    <X size={12} /> Clear
+                  </button>
+                ) : null}
+                <button
+                  type="button"
+                  onClick={() => setStudioPolish(!player.studioPolish)}
+                  aria-pressed={player.studioPolish}
+                  className={cx('chip active:scale-95', player.studioPolish && 'active')}
+                  title="Studio Polish: gentle glue compression and warm low-end shelf"
+                >
+                  <Waves size={13} /> Studio Polish {player.studioPolish ? 'On' : 'Off'}
+                </button>
+                <button
+                  type="button"
+                  className="chip active:scale-95"
+                  onClick={() => {
+                    setShareError(null);
+                    setModal('share');
+                  }}
+                  title="Create a 9:16 story Share Card"
+                >
+                  <Camera size={13} /> Share Card
+                </button>
+              </div>
+
               <div className="mx-auto mt-2 flex w-full max-w-xs items-center gap-2.5">
                 <button
                   type="button"
@@ -855,6 +1185,55 @@ export function FullScreenPlayer() {
                   ))}
                 </div>
               )}
+            </div>
+          </div>
+        </div>
+      ) : null}
+
+      {/* ===== 8SPINE Share Card modal ===== */}
+      {modal === 'share' ? (
+        <div
+          className="absolute inset-0 z-40 flex items-end justify-center overflow-y-auto bg-black/75 p-3 backdrop-blur-sm sm:items-center sm:p-6"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Share card"
+        >
+          <div className="scroll-area flex max-h-[92vh] w-full max-w-md flex-col items-center overflow-y-auto rounded-2xl border border-[var(--border-strong)] bg-[#0d0d10] p-5 shadow-2xl">
+            <div className="mb-3 flex w-full items-start justify-between gap-3">
+              <div>
+                <h3 className="flex items-center gap-2 text-base font-bold">
+                  <Sparkles size={16} className="text-[var(--accent)]" /> 8SPINE Share Card
+                </h3>
+                <p className="mt-0.5 text-xs text-[var(--text-muted)]">
+                  A 9:16 story card built from your cover art palette.
+                </p>
+              </div>
+              <IconButton label="Close share card" small onClick={() => setModal('none')}>
+                <X size={17} />
+              </IconButton>
+            </div>
+            <div className="relative flex w-full justify-center">
+              <canvas ref={shareCanvasRef} className="story-canvas" aria-label="Share card preview" />
+              {shareBusy ? (
+                <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 rounded-[22px] bg-black/45 text-xs text-white/80">
+                  <Loader2 size={22} className="animate-spin" />
+                  Rendering artwork...
+                </div>
+              ) : null}
+            </div>
+            {shareError ? <p className="mt-2 text-center text-xs text-red-300">{shareError}</p> : null}
+            <div className="mt-4 flex w-full flex-wrap items-center justify-center gap-2">
+              <button
+                type="button"
+                className="btn btn-primary"
+                disabled={shareBusy || !shareReady}
+                onClick={saveShareCard}
+              >
+                {shareBusy ? <Loader2 size={15} className="animate-spin" /> : <Save size={15} />} Save Image
+              </button>
+              <button type="button" className="btn btn-sm" onClick={() => setModal('none')}>
+                Close
+              </button>
             </div>
           </div>
         </div>

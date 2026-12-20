@@ -234,6 +234,7 @@ export function soundCloudTrackToClient(track: ScTrack, addedAt = Date.now()): C
   const title = track.title?.trim() || 'Untitled';
   const durationMs = track.full_duration ?? track.duration ?? 0;
   const coverArt = upgradeArtwork(track.artwork_url) || upgradeArtwork(track.user?.avatar_url);
+  const artistAvatar = upgradeArtwork(track.user?.avatar_url);
   return {
     id: `soundcloud:${id}`,
     title,
@@ -247,6 +248,7 @@ export function soundCloudTrackToClient(track: ScTrack, addedAt = Date.now()): C
     genre: tags[0] || genre || undefined,
     tags,
     uploader: artist,
+    artistAvatar: artistAvatar || undefined,
     artworkUrl: coverArt,
     permalinkUrl: track.permalink_url,
     license: track.license,

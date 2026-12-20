@@ -24,7 +24,7 @@ import {
   type SoundCloudTrackPayload,
 } from '../api/soundcloud.adapter';
 import { useStore } from '../store';
-import type { SpotifyEntry, Track } from '../types';
+import type { CatalogAlbum, CatalogArtist, SpotifyEntry, Track } from '../types';
 import { cx, formatTime } from '../utils/format';
 import { PLACEHOLDER_COVER } from '../utils/placeholder';
 import { parseSpotifyExport } from '../utils/spotify';
@@ -36,25 +36,6 @@ import {
   type TasteProfile,
 } from '../utils/taste';
 import { Cover, PageHeader, SourceBadge } from './common';
-
-interface ItunesArtist {
-  id: number;
-  name: string;
-  genre: string;
-  coverArt: string;
-  shareUrl: string;
-}
-
-interface ItunesAlbum {
-  id: number;
-  title: string;
-  artist: string;
-  genre: string;
-  year?: number;
-  trackCount: number;
-  coverArt: string;
-  shareUrl: string;
-}
 
 interface RawServerTrack {
   id?: string;
@@ -127,12 +108,14 @@ function topArtistsFromEntries(entries: SpotifyEntry[], limit = 8): string[] {
     .map((item) => item.name);
 }
 
-const GLASS = 'bg-zinc-900/60 border border-white/10 rounded-2xl p-6';
+const GLASS = 'bg-[var(--surface)] border border-[var(--border)] rounded-2xl p-6';
 
 export function HomeView() {
   const setActiveView = useStore((state) => state.setActiveView);
   const addTracks = useStore((state) => state.addTracks);
   const playTrack = useStore((state) => state.playTrack);
+  const openArtistPage = useStore((state) => state.openArtistPage);
+  const openAlbumPage = useStore((state) => state.openAlbumPage);
   const notify = useStore((state) => state.notify);
   const currentTrackId = useStore((state) => state.player.currentTrack?.id);
 
@@ -148,10 +131,10 @@ export function HomeView() {
   const spotifyInputRef = useRef<HTMLInputElement | null>(null);
 
   // Shelves
-  const [recommendedArtists, setRecommendedArtists] = useState<ItunesArtist[]>([]);
-  const [recommendedAlbums, setRecommendedAlbums] = useState<ItunesAlbum[]>([]);
+  const [recommendedArtists, setRecommendedArtists] = useState<CatalogArtist[]>([]);
+  const [recommendedAlbums, setRecommendedAlbums] = useState<CatalogAlbum[]>([]);
   const [recsLoading, setRecsLoading] = useState(false);
-  const [newReleaseAlbums, setNewReleaseAlbums] = useState<ItunesAlbum[]>([]);
+  const [newReleaseAlbums, setNewReleaseAlbums] = useState<CatalogAlbum[]>([]);
   const [soundcloudDrops, setSoundcloudDrops] = useState<Track[]>([]);
   const [releasesLoading, setReleasesLoading] = useState(false);
   const [trending, setTrending] = useState<Track[]>([]);
@@ -173,7 +156,7 @@ export function HomeView() {
         .slice(0, 6);
       const params = new URLSearchParams();
       if (seeds.length > 0) params.set('seeds', seeds.join(','));
-      const data = await apiJson<{ artists?: ItunesArtist[]; albums?: ItunesAlbum[] }>(
+      const data = await apiJson<{ artists?: CatalogArtist[]; albums?: CatalogAlbum[] }>(
         `/api/discover/recommendations?${params.toString()}`,
         { timeoutMs: 30000 },
       );
@@ -198,7 +181,7 @@ export function HomeView() {
     try {
       const params = new URLSearchParams({ artists: artists.join(','), limit: '12' });
       const [albumsResult, ...scResults] = await Promise.allSettled([
-        apiJson<{ albums?: ItunesAlbum[] }>(`/api/discover/new-releases?${params.toString()}`, {
+        apiJson<{ albums?: CatalogAlbum[] }>(`/api/discover/new-releases?${params.toString()}`, {
           timeoutMs: 30000,
         }),
         ...artists.slice(0, 3).map((artist) => searchSoundCloud(artist, 1, 4)),
@@ -441,12 +424,12 @@ export function HomeView() {
       return <p className="py-6 text-xs text-[var(--text-muted)]">{emptyLabel}</p>;
     }
     return (
-      <div className="scroll-area flex gap-4 overflow-x-auto pb-2">
+      <div className="scroll-area flex gap-4 overflow-x-auto px-1 pb-3 pt-1">
         {items.map((track) => {
           const isCurrent = currentTrackId === track.id;
           return (
-            <div key={track.id} className="group w-36 flex-shrink-0 sm:w-40">
-              <div className="relative aspect-square overflow-hidden rounded-2xl border border-white/10 bg-black/30">
+            <div key={track.id} className="media-card group w-36 flex-shrink-0 rounded-2xl sm:w-40">
+              <div className="relative aspect-square overflow-hidden rounded-2xl border border-[var(--border)] bg-black/30 shadow-lg">
                 <Cover src={track.coverArt} alt={track.album || track.title} className="h-full w-full" rounded="rounded-2xl" />
                 <button
                   type="button"
@@ -454,10 +437,10 @@ export function HomeView() {
                   aria-label={`Play ${track.title}`}
                   title={`Play ${track.title}`}
                   className={cx(
-                    'absolute bottom-2 right-2 flex h-10 w-10 items-center justify-center rounded-full bg-[var(--accent)] text-[var(--accent-contrast)] shadow-xl transition-all',
+                    'absolute bottom-2 right-2 flex h-10 w-10 items-center justify-center rounded-full bg-[var(--accent)] text-[var(--accent-contrast)] shadow-xl transition-all duration-200 active:scale-90',
                     isCurrent
                       ? 'opacity-100'
-                      : 'opacity-0 translate-y-1 group-hover:opacity-100 group-hover:translate-y-0',
+                      : 'translate-y-1 opacity-0 group-hover:translate-y-0 group-hover:opacity-100',
                   )}
                 >
                   <Play size={17} fill="currentColor" className="translate-x-[1px]" />
@@ -482,26 +465,36 @@ export function HomeView() {
     );
   };
 
-  const renderArtistCards = (artists: ItunesArtist[]) => (
-    <div className="scroll-area flex gap-4 overflow-x-auto pb-2">
+  const renderArtistCards = (artists: CatalogArtist[]) => (
+    <div className="scroll-area flex gap-4 overflow-x-auto px-1 pb-3 pt-1">
       {artists.map((artist) => {
         const following = isFollowing(artist.name);
+        const portrait = artist.avatarUrl || artist.coverArt;
+        const open = () => openArtistPage({ id: artist.id, name: artist.name });
         return (
-          <div key={artist.id} className="w-36 flex-shrink-0 text-center sm:w-40">
+          <div key={artist.id} className="media-card w-36 flex-shrink-0 rounded-2xl p-1.5 text-center sm:w-40">
             <button
               type="button"
-              onClick={() => openSearch(artist.name, 'tracks')}
-              className="mx-auto block h-28 w-28 overflow-hidden rounded-full border border-white/10 bg-black/30 sm:h-32 sm:w-32"
-              title={`Search tracks by ${artist.name}`}
+              onClick={open}
+              className="avatar-ring mx-auto block h-28 w-28 overflow-hidden sm:h-32 sm:w-32"
+              title={`Open artist ${artist.name}`}
+              aria-label={`Open artist ${artist.name}`}
             >
-              <Cover src={artist.coverArt} alt={artist.name} className="h-full w-full" rounded="rounded-full" />
+              <Cover src={portrait} alt={artist.name} className="h-full w-full" rounded="rounded-full" />
             </button>
-            <p className="mt-2 truncate text-[13px] font-semibold">{artist.name}</p>
+            <button
+              type="button"
+              onClick={open}
+              className="mt-2 w-full truncate text-[13px] font-semibold transition-colors hover:text-[var(--accent)]"
+              title={`Open artist ${artist.name}`}
+            >
+              {artist.name}
+            </button>
             <p className="truncate text-[11px] text-[var(--text-faint)]">{artist.genre || 'Artist'}</p>
             <button
               type="button"
               onClick={() => handleToggleFollow(artist.name)}
-              className={cx('chip mt-1.5', following && 'active')}
+              className={cx('chip mt-1.5 active:scale-95', following && 'active')}
             >
               {following ? <Check size={11} /> : <Plus size={11} />}
               {following ? 'Following' : 'Follow'}
@@ -512,22 +505,29 @@ export function HomeView() {
     </div>
   );
 
-  const renderAlbumCards = (albums: ItunesAlbum[]) => (
-    <div className="scroll-area flex gap-4 overflow-x-auto pb-2">
+  const renderAlbumCards = (albums: CatalogAlbum[]) => (
+    <div className="scroll-area flex gap-4 overflow-x-auto px-1 pb-3 pt-1">
       {albums.map((album) => (
-        <div key={album.id} className="group w-36 flex-shrink-0 sm:w-40">
+        <div key={album.id} className="media-card group w-36 flex-shrink-0 rounded-2xl sm:w-40">
           <button
             type="button"
-            onClick={() => openSearch(`${album.artist} ${album.title}`, 'tracks')}
-            className="relative block aspect-square w-full overflow-hidden rounded-2xl border border-white/10 bg-black/30"
-            title={`Find tracks from ${album.title}`}
+            onClick={() => openAlbumPage({ id: album.id, title: album.title, artist: album.artist })}
+            className="album-cover-btn aspect-square w-full"
+            title={`Open album ${album.title}`}
+            aria-label={`Open album ${album.title} by ${album.artist}`}
           >
-            <Cover src={album.coverArt} alt={album.title} className="h-full w-full" rounded="rounded-2xl" />
-            <span className="absolute inset-0 flex items-center justify-center bg-black/45 opacity-0 transition-opacity group-hover:opacity-100">
-              <Search size={20} />
+            <Cover src={album.coverArt} alt={album.title} className="h-full w-full" rounded="rounded-[inherit]" />
+            <span className="album-float-play" aria-hidden="true">
+              <Play size={17} fill="currentColor" className="translate-x-[1px]" />
             </span>
           </button>
-          <p className="mt-2 truncate text-[13px] font-semibold">{album.title}</p>
+          <button
+            type="button"
+            onClick={() => openAlbumPage({ id: album.id, title: album.title, artist: album.artist })}
+            className="mt-2 block w-full truncate text-left text-[13px] font-semibold transition-colors hover:text-[var(--accent)]"
+          >
+            {album.title}
+          </button>
           <p className="truncate text-xs text-[var(--text-muted)]">
             {album.artist}
             {album.year ? ` \u00b7 ${album.year}` : ''}

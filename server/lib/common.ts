@@ -131,6 +131,8 @@ export interface ClientTrack {
   tags?: string[];
   /** Original uploader / artist display name. */
   uploader?: string;
+  /** Resolved artist avatar URL (SoundCloud user avatar), when available. */
+  artistAvatar?: string;
   /** 500x500 artwork URL. */
   artworkUrl?: string;
   /** Public track page URL. */

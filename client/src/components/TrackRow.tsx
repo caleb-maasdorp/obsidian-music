@@ -10,6 +10,7 @@ import {
   Plus,
   Trash2,
   X,
+  Zap,
 } from 'lucide-react';
 import { useDownloadTrack, useOfflineCacheTrack } from '../hooks/useTrackActions';
 import { useStore } from '../store';
@@ -47,6 +48,7 @@ export function TrackRow({
   const likedIds = useStore((state) => state.likedIds);
   const playlists = useStore((state) => state.playlists);
   const playTrack = useStore((state) => state.playTrack);
+  const previewDrop = useStore((state) => state.previewDrop);
   const toggleLike = useStore((state) => state.toggleLike);
   const updatePlaylist = useStore((state) => state.updatePlaylist);
   const notify = useStore((state) => state.notify);
@@ -197,6 +199,15 @@ export function TrackRow({
           className="hidden sm:inline-flex"
         >
           <Heart size={15} fill={liked ? 'currentColor' : 'none'} />
+        </IconButton>
+
+        <IconButton
+          label="Preview Drop (15s from 30%)"
+          small
+          disabled={!track.audioUrl}
+          onClick={() => previewDrop(track, context)}
+        >
+          <Zap size={15} />
         </IconButton>
 
         <IconButton

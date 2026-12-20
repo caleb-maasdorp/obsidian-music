@@ -46,7 +46,18 @@ export interface PlayerState {
   playNonce: number;
   /** Incremented whenever the engine must apply `currentTime` as a seek. */
   seekNonce: number;
+  /** Studio Polish: Web Audio compressor + warm low-end filter enhancer. */
+  studioPolish: boolean;
+  /** A-B section loop points in seconds (transient). */
+  abLoopStart: number | null;
+  abLoopEnd: number | null;
+  /** When previewing a drop, pause automatically at this track time (transient). */
+  previewStopAt: number | null;
 }
+
+export type ProfilePageRef =
+  | { type: 'artist'; id?: number; name: string }
+  | { type: 'album'; id?: number; title: string; artist: string };
 
 export interface NewPlaylistInput {
   title: string;
@@ -73,6 +84,7 @@ export interface AppState {
   // UI (transient)
   mobileSidebarOpen: boolean;
   activeView: ViewId;
+  profilePage: ProfilePageRef | null;
   toast: ToastMessage | null;
   // Library actions
   addTracks: (tracks: Track[]) => void;
@@ -84,6 +96,7 @@ export interface AppState {
   deletePlaylist: (id: string) => void;
   // Playback actions
   playTrack: (track: Track, contextQueue?: Track[]) => void;
+  previewDrop: (track: Track, contextQueue?: Track[]) => void;
   playQueue: (tracks: Track[], startIndex?: number) => void;
   playPlaylist: (playlistId: string) => void;
   togglePlay: () => void;
@@ -116,6 +129,11 @@ export interface AppState {
   setShowQueue: (show: boolean) => void;
   setShowLyrics: (show: boolean) => void;
   setShowEqualizer: (show: boolean) => void;
+  setStudioPolish: (enabled: boolean) => void;
+  setABLoop: (start: number | null, end: number | null) => void;
+  openArtistPage: (artist: { id?: number; name: string }) => void;
+  openAlbumPage: (album: { id?: number; title: string; artist: string }) => void;
+  closeProfilePage: () => void;
   notify: (message: string, kind?: ToastMessage['kind']) => void;
   dismissToast: () => void;
 }
@@ -159,6 +177,10 @@ const initialPlayer: PlayerState = {
   showEqualizer: false,
   playNonce: 0,
   seekNonce: 0,
+  studioPolish: false,
+  abLoopStart: null,
+  abLoopEnd: null,
+  previewStopAt: null,
 };
 
 const initialSubsonic: SubsonicConfig = { url: '', username: '', password: '' };
@@ -184,6 +206,7 @@ export const useStore = create<AppState>()(
       sidebarCollapsed: false,
       mobileSidebarOpen: false,
       activeView: 'home',
+      profilePage: null,
       toast: null,
 
       // ===== Library actions =====
@@ -251,6 +274,9 @@ export const useStore = create<AppState>()(
               isPlaying,
               currentTime,
               playNonce,
+              abLoopStart: wasCurrent ? null : state.player.abLoopStart,
+              abLoopEnd: wasCurrent ? null : state.player.abLoopEnd,
+              previewStopAt: null,
             },
           };
         });
@@ -324,6 +350,46 @@ export const useStore = create<AppState>()(
               duration: queue[index].duration || 0,
               isPlaying: true,
               playNonce: state.player.playNonce + 1,
+              abLoopStart: null,
+              abLoopEnd: null,
+              previewStopAt: null,
+            },
+          };
+        });
+      },
+
+      previewDrop: (track, contextQueue) => {
+        set((state) => {
+          let queue: Track[];
+          if (contextQueue && contextQueue.length > 0) {
+            queue = contextQueue.some((item) => item.id === track.id)
+              ? [...contextQueue]
+              : [...contextQueue, track];
+          } else if (state.player.queue.some((item) => item.id === track.id)) {
+            queue = [...state.player.queue];
+          } else {
+            queue = [...state.player.queue, track];
+          }
+          let index = queue.findIndex((item) => item.id === track.id);
+          if (index === -1) {
+            queue.push(track);
+            index = queue.length - 1;
+          }
+          const duration = track.duration || state.player.duration || 0;
+          const target = duration > 0 ? Math.min(Math.max(duration * 0.3, 0), Math.max(0, duration - 5)) : 0;
+          return {
+            player: {
+              ...state.player,
+              queue,
+              queueIndex: index,
+              currentTrack: queue[index],
+              currentTime: target,
+              duration,
+              isPlaying: true,
+              playNonce: state.player.playNonce + 1,
+              abLoopStart: null,
+              abLoopEnd: null,
+              previewStopAt: target + 15,
             },
           };
         });
@@ -343,6 +409,9 @@ export const useStore = create<AppState>()(
             duration: queue[index].duration || 0,
             isPlaying: true,
             playNonce: state.player.playNonce + 1,
+            abLoopStart: null,
+            abLoopEnd: null,
+            previewStopAt: null,
           },
         }));
       },
@@ -368,12 +437,24 @@ export const useStore = create<AppState>()(
           if (queue.length > 0) get().jumpToQueueIndex(clamp(get().player.queueIndex, 0, queue.length - 1));
           return;
         }
-        set((state) => ({ player: { ...state.player, isPlaying: !isPlaying } }));
+        set((state) => ({
+          player: {
+            ...state.player,
+            isPlaying: !isPlaying,
+            previewStopAt: isPlaying ? null : state.player.previewStopAt,
+          },
+        }));
       },
 
       setPlaying: (playing) => {
         if (get().player.isPlaying === playing) return;
-        set((state) => ({ player: { ...state.player, isPlaying: playing } }));
+        set((state) => ({
+          player: {
+            ...state.player,
+            isPlaying: playing,
+            previewStopAt: playing ? state.player.previewStopAt : null,
+          },
+        }));
       },
 
       next: (auto = false) => {
@@ -387,6 +468,7 @@ export const useStore = create<AppState>()(
               currentTime: 0,
               isPlaying: true,
               playNonce: state.player.playNonce + 1,
+              previewStopAt: null,
             },
           }));
           return;
@@ -418,6 +500,9 @@ export const useStore = create<AppState>()(
             duration: track.duration || 0,
             isPlaying: true,
             playNonce: state.player.playNonce + 1,
+            abLoopStart: null,
+            abLoopEnd: null,
+            previewStopAt: null,
           },
         }));
       },
@@ -451,6 +536,9 @@ export const useStore = create<AppState>()(
             duration: track.duration || 0,
             isPlaying: true,
             playNonce: state.player.playNonce + 1,
+            abLoopStart: null,
+            abLoopEnd: null,
+            previewStopAt: null,
           },
         }));
       },
@@ -463,6 +551,7 @@ export const useStore = create<AppState>()(
               ...state.player,
               currentTime: clamp(time, 0, max),
               seekNonce: state.player.seekNonce + 1,
+              previewStopAt: null,
             },
           };
         });
@@ -518,6 +607,9 @@ export const useStore = create<AppState>()(
             duration: track.duration || 0,
             isPlaying: true,
             playNonce: state.player.playNonce + 1,
+            abLoopStart: null,
+            abLoopEnd: null,
+            previewStopAt: null,
           },
         }));
       },
@@ -556,7 +648,7 @@ export const useStore = create<AppState>()(
       // ===== UI + settings =====
 
       setActiveView: (view) => {
-        set({ activeView: view, mobileSidebarOpen: false });
+        set({ activeView: view, mobileSidebarOpen: false, profilePage: null });
       },
 
       setTheme: (theme) => {
@@ -600,6 +692,43 @@ export const useStore = create<AppState>()(
         set((state) => ({ player: { ...state.player, showEqualizer: show } }));
       },
 
+      setStudioPolish: (enabled) => {
+        set((state) => ({ player: { ...state.player, studioPolish: enabled } }));
+      },
+
+      setABLoop: (start, end) => {
+        set((state) => ({
+          player: {
+            ...state.player,
+            abLoopStart: start != null && Number.isFinite(start) ? Math.max(0, start) : null,
+            abLoopEnd: end != null && Number.isFinite(end) ? Math.max(0, end) : null,
+          },
+        }));
+      },
+
+      openArtistPage: (artist) => {
+        const name = artist.name.trim();
+        if (!name) return;
+        set({
+          profilePage: { type: 'artist', id: artist.id, name },
+          mobileSidebarOpen: false,
+        });
+      },
+
+      openAlbumPage: (album) => {
+        const title = album.title.trim();
+        const artist = album.artist.trim();
+        if (!title) return;
+        set({
+          profilePage: { type: 'album', id: album.id, title, artist },
+          mobileSidebarOpen: false,
+        });
+      },
+
+      closeProfilePage: () => {
+        set({ profilePage: null });
+      },
+
       notify: (message, kind = 'info') => {
         toastCounter += 1;
         const id = toastCounter;
@@ -639,6 +768,9 @@ export const useStore = create<AppState>()(
           showQueue: false,
           showLyrics: false,
           showEqualizer: false,
+          abLoopStart: null,
+          abLoopEnd: null,
+          previewStopAt: null,
         },
       }),
       merge: (persistedState, currentState) => {
@@ -666,6 +798,10 @@ export const useStore = create<AppState>()(
             showQueue: false,
             showLyrics: false,
             showEqualizer: false,
+            studioPolish: Boolean(savedPlayer?.studioPolish),
+            abLoopStart: null,
+            abLoopEnd: null,
+            previewStopAt: null,
             eqBands: { ...DEFAULT_EQ, ...(savedPlayer?.eqBands ?? {}) },
             eqEnabled: Boolean(savedPlayer?.eqEnabled),
             queue: Array.isArray(savedPlayer?.queue) ? savedPlayer.queue : [],

@@ -117,6 +117,87 @@ export interface SearchResults {
   source?: string;
 }
 
+/** Apple Music / iTunes catalog entities returned by the discover + profile endpoints. */
+export interface CatalogArtist {
+  id: number;
+  name: string;
+  genre: string;
+  coverArt: string;
+  /** Real artist portrait resolved from SoundCloud or a top iTunes album cover. */
+  avatarUrl?: string;
+  shareUrl?: string;
+}
+
+export interface CatalogAlbum {
+  id: number;
+  title: string;
+  artist: string;
+  genre?: string;
+  year?: number;
+  releaseDate?: string;
+  copyright?: string;
+  trackCount?: number;
+  /** 1000x1000 cover art. */
+  coverArt: string;
+  shareUrl?: string;
+}
+
+export interface CatalogTrack {
+  trackId: number;
+  title: string;
+  artist: string;
+  album: string;
+  releaseDate?: string;
+  year?: number;
+  trackTimeMillis?: number;
+  genre?: string;
+  trackNumber?: number;
+  discNumber?: number;
+  artworkUrl100?: string;
+  artworkFull?: string;
+  previewUrl?: string;
+  shareUrl?: string;
+}
+
+export interface ArtistProfile {
+  artist: CatalogArtist;
+  stats: {
+    monthlyListeners: number;
+    followers: number;
+    albumCount: number;
+    trackCount: number;
+  };
+  topSongs: CatalogTrack[];
+  albums: CatalogAlbum[];
+  related: CatalogArtist[];
+}
+
+export interface AlbumDetails {
+  album: CatalogAlbum;
+  tracks: CatalogTrack[];
+}
+
+/** iTunes enrichment payload used by the full-screen player metadata pill. */
+export interface EnrichedMetadata {
+  enriched: boolean;
+  noMatch?: boolean;
+  officialTitle?: string;
+  officialArtist?: string;
+  officialAlbum?: string;
+  releaseDate?: string | null;
+  year?: number;
+  genre?: string;
+  durationMillis?: number;
+  trackNumber?: number;
+  artworkUrl100?: string;
+  artworkFull?: string;
+  artistAvatar?: string;
+  previewUrl?: string;
+  shareUrl?: string;
+  source?: string;
+  streamUrl?: string;
+}
+
 /** 5-band equalizer + preamp, values in decibels (-10 .. +10). */
 export interface BandSettings {
   sixtyHz: number;

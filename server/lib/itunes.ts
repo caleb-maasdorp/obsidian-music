@@ -18,6 +18,7 @@ export interface ItunesTrack {
   trackTimeMillis?: number;
   genre?: string;
   trackNumber?: number;
+  discNumber?: number;
   artworkUrl100: string;
   artworkFull: string;
   previewUrl?: string;
@@ -29,6 +30,8 @@ export interface ItunesArtist {
   name: string;
   genre: string;
   coverArt: string;
+  /** Resolved artist portrait (SoundCloud avatar or top iTunes album cover). */
+  avatarUrl?: string;
   shareUrl: string;
 }
 
@@ -38,9 +41,16 @@ export interface ItunesAlbum {
   artist: string;
   genre: string;
   year?: number;
+  releaseDate?: string;
+  copyright?: string;
   trackCount: number;
   coverArt: string;
   shareUrl: string;
+}
+
+export interface ItunesAlbumDetails {
+  album: ItunesAlbum;
+  tracks: ItunesTrack[];
 }
 
 function asString(value: unknown): string {
@@ -78,10 +88,25 @@ function normalizeTrack(raw: unknown): ItunesTrack | null {
     trackTimeMillis: asNumber(item.trackTimeMillis),
     genre: asString(item.primaryGenreName) || undefined,
     trackNumber: asNumber(item.trackNumber),
+    discNumber: asNumber(item.discNumber),
     artworkUrl100: artwork.artworkUrl100,
     artworkFull: artwork.artworkFull,
     previewUrl: asString(item.previewUrl) || undefined,
     shareUrl: asString(item.trackViewUrl) || asString(item.collectionViewUrl) || undefined,
+  };
+}
+
+function normalizeArtist(row: Record<string, unknown>): ItunesArtist | null {
+  const id = asNumber(row.artistId) ?? asNumber(row.collectionId);
+  const name = asString(row.artistName);
+  if (!id || !name) return null;
+  return {
+    id,
+    name,
+    genre: asString(row.primaryGenreName),
+    coverArt: asString(row.artworkUrl100) ? upgradeArtwork(asString(row.artworkUrl100)).artworkFull : '',
+    avatarUrl: '',
+    shareUrl: asString(row.artistLinkUrl),
   };
 }
 
@@ -147,18 +172,22 @@ export async function itunesSearchArtists(term: string, limit = 6): Promise<Itun
   const rows = await itunesFetch(`${ITUNES_SEARCH}?term=${encodeURIComponent(term)}&limit=${safeLimit}&entity=musicArtist`);
   const artists: ItunesArtist[] = [];
   for (const row of rows) {
-    const id = asNumber(row.artistId);
-    const name = asString(row.artistName);
-    if (!id || !name) continue;
-    artists.push({
-      id,
-      name,
-      genre: asString(row.primaryGenreName),
-      coverArt: asString(row.artworkUrl100) ? upgradeArtwork(asString(row.artworkUrl100)).artworkFull : '',
-      shareUrl: asString(row.artistLinkUrl),
-    });
+    const artist = normalizeArtist(row);
+    if (artist) artists.push(artist);
   }
   return artists;
+}
+
+/** Looks up an artist row by Apple Music artist id. */
+export async function itunesArtistById(artistId: number): Promise<ItunesArtist | null> {
+  if (!Number.isFinite(artistId) && !artistId) return null;
+  const rows = await itunesFetch(`${ITUNES_LOOKUP}?id=${encodeURIComponent(String(artistId))}&entity=musicArtist`);
+  for (const row of rows) {
+    const artist = normalizeArtist(row);
+    if (artist && artist.id === artistId) return artist;
+  }
+  const first = rows.map(normalizeArtist).find((artist): artist is ItunesArtist => Boolean(artist));
+  return first ?? null;
 }
 
 function normalizeAlbum(row: Record<string, unknown>): ItunesAlbum | null {
@@ -175,6 +204,8 @@ function normalizeAlbum(row: Record<string, unknown>): ItunesAlbum | null {
     artist,
     genre: asString(row.primaryGenreName),
     year: year && Number.isFinite(year) ? year : undefined,
+    releaseDate: releaseDate || undefined,
+    copyright: asString(row.copyright) || undefined,
     trackCount: asNumber(row.trackCount) ?? 0,
     coverArt: upgradeArtwork(asString(row.artworkUrl100) || asString(row.artworkUrl60)).artworkFull,
     shareUrl: asString(row.collectionViewUrl),
@@ -268,4 +299,137 @@ export async function recommendationsForSeeds(
     }
   }
   return { artists, albums };
+}
+
+/** Looks up an artist's catalog albums by Apple Music artist id. */
+export async function itunesArtistAlbumsById(artistId: number, limit = 12): Promise<ItunesAlbum[]> {
+  if (!Number.isFinite(artistId) && !artistId) return [];
+  const rows = await itunesFetch(`${ITUNES_LOOKUP}?id=${encodeURIComponent(String(artistId))}&entity=album&limit=50`);
+  const albums = rows.map(normalizeAlbum).filter((album): album is ItunesAlbum => Boolean(album));
+  albums.sort((a, b) => (b.year ?? 0) - (a.year ?? 0));
+  return albums.slice(0, Math.max(1, Math.min(30, limit)));
+}
+
+/** Resolves an artist's top songs (lookup by id, falling back to search). */
+export async function itunesArtistTopTracks(artistId: number | undefined, artistName: string, limit = 10): Promise<ItunesTrack[]> {
+  const safeLimit = Math.max(1, Math.min(20, limit));
+  let tracks: ItunesTrack[] = [];
+  if (artistId) {
+    try {
+      const rows = await itunesFetch(`${ITUNES_LOOKUP}?id=${encodeURIComponent(String(artistId))}&entity=song&limit=50`);
+      tracks = rows.map(normalizeTrack).filter((track): track is ItunesTrack => Boolean(track));
+    } catch {
+      tracks = [];
+    }
+  }
+  if (tracks.length === 0 && artistName.trim()) {
+    try {
+      tracks = await itunesSearchTracks(artistName, 30);
+    } catch {
+      tracks = [];
+    }
+  }
+  const wantedArtist = normalizeText(artistName);
+  const matches = wantedArtist
+    ? tracks.filter((track) => {
+        const candidate = normalizeText(track.artist);
+        return candidate === wantedArtist || candidate.includes(wantedArtist) || wantedArtist.includes(candidate);
+      })
+    : tracks;
+  const pool = matches.length >= 3 ? matches : tracks;
+  const seen = new Set<string>();
+  const top: ItunesTrack[] = [];
+  for (const track of pool) {
+    const key = normalizeText(track.title);
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    top.push(track);
+    if (top.length >= safeLimit) break;
+  }
+  return top;
+}
+
+/** Related catalog artists seeded from the artist's genre. */
+export async function itunesRelatedArtists(artistName: string, genre: string, limit = 6): Promise<ItunesArtist[]> {
+  const wanted = normalizeText(artistName);
+  const seeds = [genre.trim(), 'underground hip hop', 'indie alternative'].filter(Boolean);
+  const batches = await Promise.all(
+    seeds.slice(0, 2).map((seed) => itunesSearchArtists(seed, 20).catch(() => [] as ItunesArtist[])),
+  );
+  const seen = new Set<string>();
+  const related: ItunesArtist[] = [];
+  const maxLen = Math.max(0, ...batches.map((batch) => batch.length));
+  for (let index = 0; index < maxLen && related.length < limit; index += 1) {
+    for (const batch of batches) {
+      const artist = batch[index];
+      if (!artist) continue;
+      const key = normalizeText(artist.name);
+      if (!key || seen.has(key) || key === wanted || (wanted && (key.includes(wanted) || wanted.includes(key)))) continue;
+      seen.add(key);
+      related.push(artist);
+      if (related.length >= limit) break;
+    }
+  }
+  return related;
+}
+
+/** Full Apple Music album lookup: 1000x1000 cover + ordered full tracklist. */
+export async function itunesAlbumDetails(
+  albumId: number,
+  fallbackArtist = '',
+  fallbackTitle = '',
+): Promise<ItunesAlbumDetails | null> {
+  if (!Number.isFinite(albumId) && !albumId) return null;
+  const rows = await itunesFetch(`${ITUNES_LOOKUP}?id=${encodeURIComponent(String(albumId))}&entity=song&limit=80`);
+  const tracks = rows
+    .map(normalizeTrack)
+    .filter((track): track is ItunesTrack => Boolean(track))
+    .sort((a, b) => (a.discNumber ?? 1) - (b.discNumber ?? 1) || (a.trackNumber ?? 0) - (b.trackNumber ?? 0));
+  if (tracks.length === 0) return null;
+  const metaRow =
+    rows.find((row) => asNumber(row.collectionId) === albumId) ?? rows.find((row) => row.wrapperType === 'track') ?? rows[0] ?? {};
+  const releaseDate = asString(metaRow.releaseDate);
+  const year = releaseDate ? Number.parseInt(releaseDate.slice(0, 4), 10) : undefined;
+  const album: ItunesAlbum = {
+    id: albumId,
+    title: asString(metaRow.collectionName) || fallbackTitle || 'Unknown Album',
+    artist: asString(metaRow.artistName) || fallbackArtist || 'Unknown Artist',
+    genre: asString(metaRow.primaryGenreName),
+    year: year && Number.isFinite(year) ? year : undefined,
+    releaseDate: releaseDate || undefined,
+    copyright: asString(metaRow.copyright) || undefined,
+    trackCount: tracks.length,
+    coverArt: upgradeArtwork(asString(metaRow.artworkUrl100) || asString(metaRow.artworkUrl60)).artworkFull,
+    shareUrl: asString(metaRow.collectionViewUrl),
+  };
+  return { album, tracks };
+}
+
+/** Resolves an album id or search phrase into album details. */
+export async function findItunesAlbumDetails(
+  albumId: number | undefined,
+  artist: string,
+  title: string,
+): Promise<ItunesAlbumDetails | null> {
+  if (albumId) {
+    const direct = await itunesAlbumDetails(albumId, artist, title);
+    if (direct) return direct;
+  }
+  const term = `${artist} ${title}`.trim();
+  if (!term) return null;
+  const albums = await itunesSearchAlbums(term, 8);
+  const wantedArtist = normalizeText(artist);
+  const wantedTitle = normalizeText(title);
+  const match =
+    albums.find((album) => {
+      const titleKey = normalizeText(album.title);
+      const artistKey = normalizeText(album.artist);
+      const titleOk = wantedTitle ? titleKey === wantedTitle || titleKey.includes(wantedTitle) || wantedTitle.includes(titleKey) : true;
+      const artistOk = wantedArtist
+        ? artistKey === wantedArtist || artistKey.includes(wantedArtist) || wantedArtist.includes(artistKey)
+        : true;
+      return titleOk && artistOk;
+    }) ?? albums[0];
+  if (!match) return null;
+  return itunesAlbumDetails(match.id, match.artist, match.title);
 }

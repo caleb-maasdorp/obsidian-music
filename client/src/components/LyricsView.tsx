@@ -64,6 +64,7 @@ export function LyricsView({ lyrics, currentTime, onSeek, size = 'compact' }: Ly
         ref={scrollerRef}
         className={cx(
           'lyric-synced scroll-area relative h-full',
+          size === 'full' && 'lyric-full',
           size === 'full' ? 'px-1 py-[38vh]' : 'px-1 py-[26vh]',
         )}
       >
@@ -79,7 +80,8 @@ export function LyricsView({ lyrics, currentTime, onSeek, size = 'compact' }: Ly
               className={cx(
                 'lyric-line',
                 isActive && 'active',
-                isPast && 'opacity-60',
+                isPast && (size === 'full' ? 'lyric-past' : 'opacity-60'),
+                !isActive && !isPast && size === 'full' && 'lyric-blurred',
                 size === 'full' && 'md:px-4',
               )}
               aria-current={isActive ? 'true' : undefined}

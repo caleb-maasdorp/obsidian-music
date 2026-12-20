@@ -6,6 +6,7 @@ import { LibraryView } from './components/LibraryView';
 import { MobileDock } from './components/MobileDock';
 import { PlayerBar } from './components/PlayerBar';
 import { PlaylistsView } from './components/PlaylistsView';
+import { ProfilePage } from './components/ProfilePages';
 import { RightPanel } from './components/RightPanel';
 import { SearchView } from './components/SearchView';
 import { SettingsView } from './components/SettingsView';
@@ -35,6 +36,7 @@ function ActiveView({ view }: { view: ViewId }) {
 
 export function App() {
   const activeView = useStore((state) => state.activeView);
+  const profilePage = useStore((state) => state.profilePage);
   const theme = useStore((state) => state.theme);
   const sidebarCollapsed = useStore((state) => state.sidebarCollapsed);
   const fullScreenOpen = useStore((state) => state.player.showFullScreen);
@@ -63,8 +65,8 @@ export function App() {
 
       <div className="app-main">
         <TopBar online={online} />
-        <main className="app-content mx-auto w-full max-w-[1440px] px-4 pt-6 sm:px-6 lg:px-8">
-          <ActiveView view={activeView} />
+        <main className="app-content mx-auto w-full max-w-[1440px] px-4 pt-4 sm:px-6 lg:px-8">
+          {profilePage ? <ProfilePage page={profilePage} /> : <ActiveView view={activeView} />}
         </main>
       </div>
 

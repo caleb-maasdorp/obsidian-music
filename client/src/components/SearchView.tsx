@@ -13,6 +13,7 @@ import {
   Plus,
   Search,
   Users,
+  Zap,
 } from 'lucide-react';
 import { getErrorMessage, apiJson, resolveApiUrl } from '../api/base';
 import { searchAudiomack } from '../api/audiomack.adapter';
@@ -20,11 +21,11 @@ import { searchSoundCloud } from '../api/soundcloud.adapter';
 import { searchYouTube } from '../api/audiomack.adapter';
 import { useDownloadTrack, useOfflineCacheTrack } from '../hooks/useTrackActions';
 import { useStore } from '../store';
-import type { Track } from '../types';
+import type { CatalogAlbum, CatalogArtist, Track } from '../types';
 import { cx, formatTime } from '../utils/format';
 import { PLACEHOLDER_COVER } from '../utils/placeholder';
 import { loadTaste, toggleFollowedArtist, takeSearchIntent } from '../utils/taste';
-import { Cover, PageHeader, SectionCard, SourceBadge } from './common';
+import { Cover, SectionCard, SourceBadge } from './common';
 
 type Tab = 'tracks' | 'playlists' | 'artists' | 'albums';
 type SourceFilter = 'soundcloud' | 'audiomack' | 'youtube';
@@ -112,25 +113,6 @@ interface CommunityPlaylist {
   shareUrl: string;
 }
 
-interface ItunesArtist {
-  id: number;
-  name: string;
-  genre: string;
-  coverArt: string;
-  shareUrl: string;
-}
-
-interface ItunesAlbum {
-  id: number;
-  title: string;
-  artist: string;
-  genre: string;
-  year?: number;
-  trackCount: number;
-  coverArt: string;
-  shareUrl: string;
-}
-
 function interleave<T>(groups: T[][]): T[] {
   const out: T[] = [];
   const max = Math.max(0, ...groups.map((group) => group.length));
@@ -154,8 +136,8 @@ export function SearchView() {
   const [tracks, setTracks] = useState<Track[]>([]);
   const [total, setTotal] = useState(0);
   const [playlists, setPlaylists] = useState<CommunityPlaylist[]>([]);
-  const [artists, setArtists] = useState<ItunesArtist[]>([]);
-  const [albums, setAlbums] = useState<ItunesAlbum[]>([]);
+  const [artists, setArtists] = useState<CatalogArtist[]>([]);
+  const [albums, setAlbums] = useState<CatalogAlbum[]>([]);
   const [taste, setTaste] = useState(loadTaste);
 
   const [addedIds, setAddedIds] = useState<Set<string>>(() => new Set());
@@ -168,6 +150,9 @@ export function SearchView() {
   const addTracks = useStore((state) => state.addTracks);
   const createPlaylist = useStore((state) => state.createPlaylist);
   const playTrack = useStore((state) => state.playTrack);
+  const previewDrop = useStore((state) => state.previewDrop);
+  const openArtistPage = useStore((state) => state.openArtistPage);
+  const openAlbumPage = useStore((state) => state.openAlbumPage);
   const notify = useStore((state) => state.notify);
   const { busyId: downloadBusyId, download } = useDownloadTrack();
   const { busyId: cacheBusyId, cache } = useOfflineCacheTrack();
@@ -214,14 +199,14 @@ export function SearchView() {
         if (requestRef.current !== requestId) return;
         setPlaylists(data.playlists ?? []);
       } else if (nextTab === 'artists') {
-        const data = await apiJson<{ artists?: ItunesArtist[] }>(
+        const data = await apiJson<{ artists?: CatalogArtist[] }>(
           `/api/discover/artists?q=${encodeURIComponent(trimmed)}&limit=18`,
           { timeoutMs: 30000 },
         );
         if (requestRef.current !== requestId) return;
         setArtists(data.artists ?? []);
       } else {
-        const data = await apiJson<{ albums?: ItunesAlbum[] }>(
+        const data = await apiJson<{ albums?: CatalogAlbum[] }>(
           `/api/discover/albums?q=${encodeURIComponent(trimmed)}&limit=18`,
           { timeoutMs: 30000 },
         );
@@ -365,7 +350,7 @@ export function SearchView() {
     void runSearch(value, 'tracks', selectedSources);
   };
 
-  const toggleFollow = (artist: ItunesArtist) => {
+  const toggleFollow = (artist: CatalogArtist) => {
     setTaste((prev) => toggleFollowedArtist(prev, artist.name));
   };
 
@@ -374,14 +359,8 @@ export function SearchView() {
 
   return (
     <div>
-      <PageHeader
-        title="Search"
-        subtitle="Search underground tracks, community playlists, artists and albums across SoundCloud, Audiomack and YouTube."
-        icon={<Search size={20} />}
-      />
-
       <div className="mb-4 flex flex-wrap items-center gap-2">
-        <div className="inline-flex rounded-2xl border border-white/10 bg-zinc-900/60 p-1">
+        <div className="inline-flex rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-1">
           {TABS.map((item) => {
             const Icon = item.icon;
             return (
@@ -391,7 +370,7 @@ export function SearchView() {
                 onClick={() => switchTab(item.id)}
                 aria-pressed={tab === item.id}
                 className={cx(
-                  'inline-flex items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-bold transition-colors',
+                  'inline-flex items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-bold transition-colors active:scale-95',
                   tab === item.id
                     ? 'bg-[var(--accent)] text-[var(--accent-contrast)]'
                     : 'text-[var(--text-muted)] hover:text-[var(--text)]',
@@ -577,6 +556,15 @@ export function SearchView() {
                         <>
                           <button
                             type="button"
+                            className="icon-btn icon-btn-sm hidden lg:inline-flex"
+                            onClick={() => previewDrop(track, tracks)}
+                            title="Preview Drop (15s from 30%)"
+                            aria-label="Preview Drop"
+                          >
+                            <Zap size={15} />
+                          </button>
+                          <button
+                            type="button"
                             className="icon-btn icon-btn-sm hidden md:inline-flex"
                             disabled={downloading}
                             onClick={() => void download(track)}
@@ -733,19 +721,33 @@ export function SearchView() {
           <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
             {artists.map((artist) => {
               const following = isFollowing(artist.name);
+              const portrait = artist.avatarUrl || artist.coverArt;
+              const open = () => openArtistPage({ id: artist.id, name: artist.name });
               return (
-                <div key={artist.id} className="bg-zinc-900/60 border border-white/10 rounded-2xl p-4 text-center">
-                  <Cover
-                    src={artist.coverArt}
-                    alt={artist.name}
-                    className="mx-auto h-24 w-24 rounded-full"
-                    rounded="rounded-full"
-                  />
-                  <p className="mt-3 truncate text-sm font-bold">{artist.name}</p>
-                  <p className="truncate text-xs text-[var(--text-muted)]">{artist.genre || 'Artist'}</p>
+                <div
+                  key={artist.id}
+                  className="media-card flex flex-col items-center rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-4 text-center"
+                >
+                  <button
+                    type="button"
+                    onClick={open}
+                    className="avatar-ring h-24 w-24 overflow-hidden"
+                    title={`Open ${artist.name}`}
+                    aria-label={`Open artist ${artist.name}`}
+                  >
+                    <Cover src={portrait} alt={artist.name} className="h-full w-full" rounded="rounded-full" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={open}
+                    className="mt-3 w-full truncate text-sm font-bold transition-colors hover:text-[var(--accent)]"
+                  >
+                    {artist.name}
+                  </button>
+                  <p className="w-full truncate text-xs text-[var(--text-muted)]">{artist.genre || 'Artist'}</p>
                   <div className="mt-3 flex flex-wrap items-center justify-center gap-2">
-                    <button type="button" className="btn btn-sm btn-primary" onClick={() => searchFor(artist.name)}>
-                      <Search size={13} /> Tracks
+                    <button type="button" className="btn btn-sm btn-primary" onClick={open}>
+                      <Users size={13} /> View Artist
                     </button>
                     <button
                       type="button"
@@ -775,10 +777,30 @@ export function SearchView() {
         ) : (
           <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
             {albums.map((album) => (
-              <div key={album.id} className="bg-zinc-900/60 border border-white/10 rounded-2xl p-4">
-                <Cover src={album.coverArt} alt={album.title} className="aspect-square w-full" />
-                <p className="mt-3 truncate text-sm font-bold">{album.title}</p>
-                <p className="truncate text-xs text-[var(--text-muted)]">
+              <div
+                key={album.id}
+                className="media-card flex flex-col rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-4"
+              >
+                <button
+                  type="button"
+                  onClick={() => openAlbumPage({ id: album.id, title: album.title, artist: album.artist })}
+                  className="album-cover-btn aspect-square w-full"
+                  title={`Open album ${album.title}`}
+                  aria-label={`Open album ${album.title} by ${album.artist}`}
+                >
+                  <Cover src={album.coverArt} alt={album.title} className="h-full w-full" rounded="rounded-[inherit]" />
+                  <span className="album-float-play" aria-hidden="true">
+                    <Play size={17} fill="currentColor" className="translate-x-[1px]" />
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => openAlbumPage({ id: album.id, title: album.title, artist: album.artist })}
+                  className="mt-3 w-full truncate text-left text-sm font-bold transition-colors hover:text-[var(--accent)]"
+                >
+                  {album.title}
+                </button>
+                <p className="w-full truncate text-left text-xs text-[var(--text-muted)]">
                   {album.artist}
                   {album.year ? ` \u00b7 ${album.year}` : ''}
                 </p>
@@ -786,9 +808,17 @@ export function SearchView() {
                   <button
                     type="button"
                     className="btn btn-sm btn-primary"
-                    onClick={() => searchFor(`${album.artist} ${album.title}`)}
+                    onClick={() => openAlbumPage({ id: album.id, title: album.title, artist: album.artist })}
                   >
-                    <Search size={13} /> Find tracks
+                    <Disc3 size={13} /> Open Album
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    onClick={() => searchFor(`${album.artist} ${album.title}`)}
+                    title="Search tracks from this album"
+                  >
+                    <Search size={13} /> Tracks
                   </button>
                   {album.shareUrl ? (
                     <a
