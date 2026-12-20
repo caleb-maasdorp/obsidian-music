@@ -255,3 +255,143 @@ Failed running 'index.ts'. Waiting for file changes before restarting...
 Change detected in 'C:\\Users\\user\\Documents\\Default Project\\music-player\\server\\index.ts'
 Restarting 'index.ts'
 Obsidian Music API v1.1.0 listening on http://localhost:4000
+Change detected in 'C:\\Users\\user\\Documents\\Default Project\\music-player\\server\\index.ts'
+Restarting 'index.ts'
+Failed running 'index.ts'. Waiting for file changes before restarting...
+Change detected in 'C:\\Users\\user\\Documents\\Default Project\\music-player\\server\\index.ts'
+Restarting 'index.ts'
+Failed running 'index.ts'. Waiting for file changes before restarting...
+Change detected in 'C:\\Users\\user\\Documents\\Default Project\\music-player\\server\\index.ts'
+Restarting 'index.ts'
+Failed running 'index.ts'. Waiting for file changes before restarting...
+Change detected in 'C:\\Users\\user\\Documents\\Default Project\\music-player\\server\\index.ts'
+Restarting 'index.ts'
+Failed running 'index.ts'. Waiting for file changes before restarting...
+Change detected in 'C:\\Users\\user\\Documents\\Default Project\\music-player\\server\\index.ts'
+Restarting 'index.ts'
+Failed running 'index.ts'. Waiting for file changes before restarting...
+Change detected in 'C:\\Users\\user\\Documents\\Default Project\\music-player\\server\\index.ts'
+Restarting 'index.ts'
+Failed running 'index.ts'. Waiting for file changes before restarting...
+Change detected in 'C:\\Users\\user\\Documents\\Default Project\\music-player\\server\\index.ts'
+Restarting 'index.ts'
+Failed running 'index.ts'. Waiting for file changes before restarting...
+Change detected in 'C:\\Users\\user\\Documents\\Default Project\\music-player\\server\\index.ts'
+Restarting 'index.ts'
+Failed running 'index.ts'. Waiting for file changes before restarting...
+Change detected in 'C:\\Users\\user\\Documents\\Default Project\\music-player\\server\\index.ts'
+Restarting 'index.ts'
+Obsidian Music API v1.1.0 listening on http://localhost:4000
+  Health check: http://localhost:4000/api/health
+  Metadata:    http://localhost:4000/api/metadata/enrich
+  SoundCloud   : /api/soundcloud/search, /api/soundcloud/stream
+  Audiomack    : /api/audiomack/search, /api/audiomack/stream
+  Proxy        : /api/proxy?url=
+  AI Playlist  : /api/ai/playlist (POST)
+Change detected in 'C:\\Users\\user\\Documents\\Default Project\\music-player\\server\\index.ts'
+Restarting 'index.ts'
+Obsidian Music API v1.1.0 listening on http://localhost:4000
+  Health check: http://localhost:4000/api/health
+  Metadata:    http://localhost:4000/api/metadata/enrich
+  SoundCloud   : /api/soundcloud/search, /api/soundcloud/stream
+  Audiomack    : /api/audiomack/search, /api/audiomack/stream
+  Proxy        : /api/proxy?url=
+  AI Playlist  : /api/ai/playlist (POST)
+Failed running 'index.ts'. Waiting for file changes before restarting...
+Change detected in 'C:\\Users\\user\\Documents\\Default Project\\music-player\\server\\index.ts'
+Restarting 'index.ts'
+Obsidian Music API v1.1.0 listening on http://localhost:4000
+  Health check: http://localhost:4000/api/health
+  Metadata:    http://localhost:4000/api/metadata/enrich
+  SoundCloud   : /api/soundcloud/search, /api/soundcloud/stream
+  Audiomack    : /api/audiomack/search, /api/audiomack/stream
+  Proxy        : /api/proxy?url=
+  AI Playlist  : /api/ai/playlist (POST)
+Change detected in 'C:\\Users\\user\\Documents\\Default Project\\music-player\\server\\index.ts'
+Restarting 'index.ts'
+Obsidian Music API v1.1.0 listening on http://localhost:4000
+  Health check: http://localhost:4000/api/health
+  Metadata:    http://localhost:4000/api/metadata/enrich
+  SoundCloud   : /api/soundcloud/search, /api/soundcloud/stream
+  Audiomack    : /api/audiomack/search, /api/audiomack/stream
+  Proxy        : /api/proxy?url=
+  AI Playlist  : /api/ai/playlist (POST)
+Change detected in 'C:\\Users\\user\\Documents\\Default Project\\music-player\\server\\node_modules\\object-assign\\index.js'
+Restarting 'index.ts'
+Obsidian Music API v1.1.0 listening on http://localhost:4000
+  Health check: http://localhost:4000/api/health
+  Metadata:    http://localhost:4000/api/metadata/enrich
+  SoundCloud   : /api/soundcloud/search, /api/soundcloud/stream
+  Audiomack    : /api/audiomack/search, /api/audiomack/stream
+  Proxy        : /api/proxy?url=
+  AI Playlist  : /api/ai/playlist (POST)
+Failed running 'index.ts'. Waiting for file changes before restarting...
+Change detected in 'C:\\Users\\user\\Documents\\Default Project\\music-player\\server\\index.ts'
+Restarting 'index.ts'
+Obsidian Music API v1.1.0 listening on http://localhost:4000
+  Health check: http://localhost:4000/api/health
+  Metadata:    http://localhost:4000/api/metadata/enrich
+  SoundCloud   : /api/soundcloud/search, /api/soundcloud/stream
+  Audiomack    : /api/audiomack/search, /api/audiomack/stream
+  Proxy        : /api/proxy?url=
+  AI Playlist  : /api/ai/playlist (POST)
+Change detected in 'C:\\Users\\user\\Documents\\Default Project\\music-player\\server\\index.ts'
+Restarting 'index.ts'
+Obsidian Music API v1.1.0 listening on http://localhost:4000
+  Health check: http://localhost:4000/api/health
+  Metadata:    http://localhost:4000/api/metadata/enrich
+  SoundCloud   : /api/soundcloud/search, /api/soundcloud/stream
+  Audiomack    : /api/audiomack/search, /api/audiomack/stream
+  Proxy        : /api/proxy?url=
+  AI Playlist  : /api/ai/playlist (POST)
+Failed running 'index.ts'. Waiting for file changes before restarting...
+Change detected in 'C:\\Users\\user\\Documents\\Default Project\\music-player\\server\\index.ts'
+Restarting 'index.ts'
+Obsidian Music API v1.1.0 listening on http://localhost:4000
+  Health check: http://localhost:4000/api/health
+  Metadata:    http://localhost:4000/api/metadata/enrich
+  SoundCloud   : /api/soundcloud/search, /api/soundcloud/stream
+  Audiomack    : /api/audiomack/search, /api/audiomack/stream
+  Proxy        : /api/proxy?url=
+  AI Playlist  : /api/ai/playlist (POST)
+Failed running 'index.ts'. Waiting for file changes before restarting...
+Change detected in 'C:\\Users\\user\\Documents\\Default Project\\music-player\\server\\index.ts'
+Restarting 'index.ts'
+Obsidian Music API v1.1.0 listening on http://localhost:4000
+  Health check: http://localhost:4000/api/health
+  Metadata:    http://localhost:4000/api/metadata/enrich
+  SoundCloud   : /api/soundcloud/search, /api/soundcloud/stream
+  Audiomack    : /api/audiomack/search, /api/audiomack/stream
+  Proxy        : /api/proxy?url=
+  AI Playlist  : /api/ai/playlist (POST)
+Failed running 'index.ts'. Waiting for file changes before restarting...
+Change detected in 'C:\\Users\\user\\Documents\\Default Project\\music-player\\server\\node_modules\\object-assign\\index.js'
+Restarting 'index.ts'
+Obsidian Music API v1.1.0 listening on http://localhost:4000
+  Health check: http://localhost:4000/api/health
+  Metadata:    http://localhost:4000/api/metadata/enrich
+  SoundCloud   : /api/soundcloud/search, /api/soundcloud/stream
+  Audiomack    : /api/audiomack/search, /api/audiomack/stream
+  Proxy        : /api/proxy?url=
+  AI Playlist  : /api/ai/playlist (POST)
+Failed running 'index.ts'. Waiting for file changes before restarting...
+Change detected in 'C:\\Users\\user\\Documents\\Default Project\\music-player\\server\\index.ts'
+Restarting 'index.ts'
+Obsidian Music API v1.1.0 listening on http://localhost:4000
+  Health check: http://localhost:4000/api/health
+  Metadata:    http://localhost:4000/api/metadata/enrich
+  SoundCloud   : /api/soundcloud/search, /api/soundcloud/stream
+  Audiomack    : /api/audiomack/search, /api/audiomack/stream
+  Proxy        : /api/proxy?url=
+  AI Playlist  : /api/ai/playlist (POST)
+Failed running 'index.ts'. Waiting for file changes before restarting...
+Change detected in 'C:\\Users\\user\\Documents\\Default Project\\music-player\\server\\index.ts'
+Restarting 'index.ts'
+Obsidian Music API v1.1.0 listening on http://localhost:4000
+  Health check: http://localhost:4000/api/health
+  Metadata:    http://localhost:4000/api/metadata/enrich
+  SoundCloud   : /api/soundcloud/search, /api/soundcloud/stream
+  Audiomack    : /api/audiomack/search, /api/audiomack/stream
+  Proxy        : /api/proxy?url=
+  AI Playlist  : /api/ai/playlist (POST)
+Failed running 'index.ts'. Waiting for file changes before restarting...

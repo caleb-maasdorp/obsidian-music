@@ -640,3 +640,222 @@ SyntaxError [ERR_INVALID_TYPESCRIPT_SYNTAX]: Unknown regular expression flags.
 
 Node.js v26.13.1
 ◇ injected env (4) from .env
+node:internal/modules/run_main:111
+    triggerUncaughtException(
+    ^
+
+file:///C:/Users/user/Documents/Default%20Project/music-player/server/index.ts:362
+      if (host === '::1' || host === '0.0.0.0' || host === '::') return true;
+      if (/^127\\./test(host) || /^10\\./test(host) || /^192\\.168\\./test(host) || /^169\\.254\\./test(host)) return true;
+          ^^^^^^^^^^^^^
+      if (/^172\\.(1[6-9]|2\\d|3[01])\./test(host)) return true;
+
+SyntaxError [ERR_INVALID_TYPESCRIPT_SYNTAX]: Unknown regular expression flags.
+    at parseTypeScript (node:internal/modules/typescript:61:36)
+    at processTypeScriptCode (node:internal/modules/typescript:129:37)
+    at Object.stripTypeScriptModuleTypes (node:internal/modules/typescript:172:22)
+    at stripTypeScriptModuleTypes (node:internal/modules/esm/translators:35:49)
+    at ModuleLoader.<anonymous> (node:internal/modules/esm/translators:688:29)
+    at #translate (node:internal/modules/esm/loader:441:20)
+    at afterLoad (node:internal/modules/esm/loader:509:29)
+    at ModuleLoader.loadAndTranslate (node:internal/modules/esm/loader:514:12)
+    at #getOrCreateModuleJobAfterResolve (node:internal/modules/esm/loader:567:36)
+    at afterResolve (node:internal/modules/esm/loader:614:52) {
+  code: 'ERR_INVALID_TYPESCRIPT_SYNTAX'
+}
+
+Node.js v26.13.1
+node:internal/modules/run_main:111
+    triggerUncaughtException(
+    ^
+
+file:///C:/Users/user/Documents/Default%20Project/music-player/server/index.ts:362
+      if (host === '::1' || host === '0.0.0.0' || host === '::') return true;
+      if (/^127\./test(host) || /^10\./test(host) || /^192\.168\./test(host) || /^169\.254\./test(host)) return true;
+          ^^^^^^^^^^^^
+      if (/^172\.(1[6-9]|2\d|3[01])\./test(host)) return true;
+
+SyntaxError [ERR_INVALID_TYPESCRIPT_SYNTAX]: Unknown regular expression flags.
+    at parseTypeScript (node:internal/modules/typescript:61:36)
+    at processTypeScriptCode (node:internal/modules/typescript:129:37)
+    at Object.stripTypeScriptModuleTypes (node:internal/modules/typescript:172:22)
+    at stripTypeScriptModuleTypes (node:internal/modules/esm/translators:35:49)
+    at ModuleLoader.<anonymous> (node:internal/modules/esm/translators:688:29)
+    at #translate (node:internal/modules/esm/loader:441:20)
+    at afterLoad (node:internal/modules/esm/loader:509:29)
+    at ModuleLoader.loadAndTranslate (node:internal/modules/esm/loader:514:12)
+    at #getOrCreateModuleJobAfterResolve (node:internal/modules/esm/loader:567:36)
+    at afterResolve (node:internal/modules/esm/loader:614:52) {
+  code: 'ERR_INVALID_TYPESCRIPT_SYNTAX'
+}
+
+Node.js v26.13.1
+node:internal/modules/run_main:111
+    triggerUncaughtException(
+    ^
+
+file:///C:/Users/user/Documents/Default%20Project/music-player/server/index.ts:360
+      if (host === '::1' || host === '0.0.0.0' || host === '::') return true;
+      if (/^127\./test(host) || /^10\./test(host) || /^192\.168\./test(host) || /^169\.254\./test(host)) return true;
+          ^^^^^^^^^^^^
+      if (/^172\.(1[6-9]|2\d|3[01])\./test(host)) return true;
+
+SyntaxError [ERR_INVALID_TYPESCRIPT_SYNTAX]: Unknown regular expression flags.
+    at parseTypeScript (node:internal/modules/typescript:61:36)
+    at processTypeScriptCode (node:internal/modules/typescript:129:37)
+    at Object.stripTypeScriptModuleTypes (node:internal/modules/typescript:172:22)
+    at stripTypeScriptModuleTypes (node:internal/modules/esm/translators:35:49)
+    at ModuleLoader.<anonymous> (node:internal/modules/esm/translators:688:29)
+    at #translate (node:internal/modules/esm/loader:441:20)
+    at afterLoad (node:internal/modules/esm/loader:509:29)
+    at ModuleLoader.loadAndTranslate (node:internal/modules/esm/loader:514:12)
+    at #getOrCreateModuleJobAfterResolve (node:internal/modules/esm/loader:567:36)
+    at afterResolve (node:internal/modules/esm/loader:614:52) {
+  code: 'ERR_INVALID_TYPESCRIPT_SYNTAX'
+}
+
+Node.js v26.13.1
+node:internal/modules/run_main:111
+    triggerUncaughtException(
+    ^
+
+file:///C:/Users/user/Documents/Default%20Project/music-player/server/index.ts:360
+      if (host === '::1' || host === '0.0.0.0' || host === '::') return true;
+      if (/^127\./test(host) || /^10\./test(host) || /^192\.168\./test(host) || /^169\.254\./test(host)) return true;
+          ^^^^^^^^^^^^
+      if (/^172\.(1[6-9]|2\d|3[01])\./test(host)) return true;
+
+SyntaxError [ERR_INVALID_TYPESCRIPT_SYNTAX]: Unknown regular expression flags.
+    at parseTypeScript (node:internal/modules/typescript:61:36)
+    at processTypeScriptCode (node:internal/modules/typescript:129:37)
+    at Object.stripTypeScriptModuleTypes (node:internal/modules/typescript:172:22)
+    at stripTypeScriptModuleTypes (node:internal/modules/esm/translators:35:49)
+    at ModuleLoader.<anonymous> (node:internal/modules/esm/translators:688:29)
+    at #translate (node:internal/modules/esm/loader:441:20)
+    at afterLoad (node:internal/modules/esm/loader:509:29)
+    at ModuleLoader.loadAndTranslate (node:internal/modules/esm/loader:514:12)
+    at #getOrCreateModuleJobAfterResolve (node:internal/modules/esm/loader:567:36)
+    at afterResolve (node:internal/modules/esm/loader:614:52) {
+  code: 'ERR_INVALID_TYPESCRIPT_SYNTAX'
+}
+
+Node.js v26.13.1
+node:internal/modules/run_main:111
+    triggerUncaughtException(
+    ^
+
+file:///C:/Users/user/Documents/Default%20Project/music-player/server/index.ts:360
+      if (host === '::1' || host === '0.0.0.0' || host === '::') return true;
+      if (/^127\./test(host) || /^10\./test(host) || /^192\.168\./test(host) || /^169\.254\./test(host)) return true;
+          ^^^^^^^^^^^^
+      if (/^172\.(1[6-9]|2\d|3[01])\./test(host)) return true;
+
+SyntaxError [ERR_INVALID_TYPESCRIPT_SYNTAX]: Unknown regular expression flags.
+    at parseTypeScript (node:internal/modules/typescript:61:36)
+    at processTypeScriptCode (node:internal/modules/typescript:129:37)
+    at Object.stripTypeScriptModuleTypes (node:internal/modules/typescript:172:22)
+    at stripTypeScriptModuleTypes (node:internal/modules/esm/translators:35:49)
+    at ModuleLoader.<anonymous> (node:internal/modules/esm/translators:688:29)
+    at #translate (node:internal/modules/esm/loader:441:20)
+    at afterLoad (node:internal/modules/esm/loader:509:29)
+    at ModuleLoader.loadAndTranslate (node:internal/modules/esm/loader:514:12)
+    at #getOrCreateModuleJobAfterResolve (node:internal/modules/esm/loader:567:36)
+    at afterResolve (node:internal/modules/esm/loader:614:52) {
+  code: 'ERR_INVALID_TYPESCRIPT_SYNTAX'
+}
+
+Node.js v26.13.1
+node:internal/modules/run_main:111
+    triggerUncaughtException(
+    ^
+
+file:///C:/Users/user/Documents/Default%20Project/music-player/server/index.ts:360
+      if (host === '::1' || host === '0.0.0.0' || host === '::') return true;
+      if (/^127\./test(host) || /^10\./test(host) || /^192\.168\./test(host) || /^169\.254\./test(host)) return true;
+          ^^^^^^^^^^^^
+      if (/^172\.(1[6-9]|2\d|3[01])\./test(host)) return true;
+
+SyntaxError [ERR_INVALID_TYPESCRIPT_SYNTAX]: Unknown regular expression flags.
+    at parseTypeScript (node:internal/modules/typescript:61:36)
+    at processTypeScriptCode (node:internal/modules/typescript:129:37)
+    at Object.stripTypeScriptModuleTypes (node:internal/modules/typescript:172:22)
+    at stripTypeScriptModuleTypes (node:internal/modules/esm/translators:35:49)
+    at ModuleLoader.<anonymous> (node:internal/modules/esm/translators:688:29)
+    at #translate (node:internal/modules/esm/loader:441:20)
+    at afterLoad (node:internal/modules/esm/loader:509:29)
+    at ModuleLoader.loadAndTranslate (node:internal/modules/esm/loader:514:12)
+    at #getOrCreateModuleJobAfterResolve (node:internal/modules/esm/loader:567:36)
+    at afterResolve (node:internal/modules/esm/loader:614:52) {
+  code: 'ERR_INVALID_TYPESCRIPT_SYNTAX'
+}
+
+Node.js v26.13.1
+node:internal/modules/run_main:111
+    triggerUncaughtException(
+    ^
+
+file:///C:/Users/user/Documents/Default%20Project/music-player/server/index.ts:360
+      if (host === '::1' || host === '0.0.0.0' || host === '::') return true;
+      if (/^127\./test(host) || /^10\./test(host) || /^192\.168\./test(host) || /^169\.254\./test(host)) return true;
+          ^^^^^^^^^^^^
+      if (/^172\.(1[6-9]|2\d|3[01])\./test(host)) return true;
+
+SyntaxError [ERR_INVALID_TYPESCRIPT_SYNTAX]: Unknown regular expression flags.
+    at parseTypeScript (node:internal/modules/typescript:61:36)
+    at processTypeScriptCode (node:internal/modules/typescript:129:37)
+    at Object.stripTypeScriptModuleTypes (node:internal/modules/typescript:172:22)
+    at stripTypeScriptModuleTypes (node:internal/modules/esm/translators:35:49)
+    at ModuleLoader.<anonymous> (node:internal/modules/esm/translators:688:29)
+    at #translate (node:internal/modules/esm/loader:441:20)
+    at afterLoad (node:internal/modules/esm/loader:509:29)
+    at ModuleLoader.loadAndTranslate (node:internal/modules/esm/loader:514:12)
+    at #getOrCreateModuleJobAfterResolve (node:internal/modules/esm/loader:567:36)
+    at afterResolve (node:internal/modules/esm/loader:614:52) {
+  code: 'ERR_INVALID_TYPESCRIPT_SYNTAX'
+}
+
+Node.js v26.13.1
+node:internal/modules/run_main:111
+    triggerUncaughtException(
+    ^
+
+file:///C:/Users/user/Documents/Default%20Project/music-player/server/index.ts:360
+      if (host === '::1' || host === '0.0.0.0' || host === '::') return true;
+      if (/^127\./test(host) || /^10\./test(host) || /^192\.168\./test(host) || /^169\.254\./test(host)) return true;
+          ^^^^^^^^^^^^
+      if (/^172\.(1[6-9]|2\d|3[01])\./test(host)) return true;
+
+SyntaxError [ERR_INVALID_TYPESCRIPT_SYNTAX]: Unknown regular expression flags.
+    at parseTypeScript (node:internal/modules/typescript:61:36)
+    at processTypeScriptCode (node:internal/modules/typescript:129:37)
+    at Object.stripTypeScriptModuleTypes (node:internal/modules/typescript:172:22)
+    at stripTypeScriptModuleTypes (node:internal/modules/esm/translators:35:49)
+    at ModuleLoader.<anonymous> (node:internal/modules/esm/translators:688:29)
+    at #translate (node:internal/modules/esm/loader:441:20)
+    at afterLoad (node:internal/modules/esm/loader:509:29)
+    at ModuleLoader.loadAndTranslate (node:internal/modules/esm/loader:514:12)
+    at #getOrCreateModuleJobAfterResolve (node:internal/modules/esm/loader:567:36)
+    at afterResolve (node:internal/modules/esm/loader:614:52) {
+  code: 'ERR_INVALID_TYPESCRIPT_SYNTAX'
+}
+
+Node.js v26.13.1
+◇ injected env (4) from .env
+◇ injected env (4) from .env
+Port 4000 is already in use. Stop the other process or set PORT in server/.env.
+◇ injected env (4) from .env
+◇ injected env (4) from .env
+◇ injected env (4) from .env
+Port 4000 is already in use. Stop the other process or set PORT in server/.env.
+◇ injected env (4) from .env
+◇ injected env (4) from .env
+◇ injected env (4) from .env
+Port 4000 is already in use. Stop the other process or set PORT in server/.env.
+◇ injected env (4) from .env
+Port 4000 is already in use. Stop the other process or set PORT in server/.env.
+◇ injected env (4) from .env
+Port 4000 is already in use. Stop the other process or set PORT in server/.env.
+◇ injected env (4) from .env
+Port 4000 is already in use. Stop the other process or set PORT in server/.env.
+◇ injected env (4) from .env
+Port 4000 is already in use. Stop the other process or set PORT in server/.env.
