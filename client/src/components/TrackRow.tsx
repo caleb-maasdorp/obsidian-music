@@ -5,6 +5,7 @@ import {
   Download,
   Heart,
   ListPlus,
+  MoreVertical,
   Pause,
   Play,
   Plus,
@@ -57,7 +58,9 @@ export function TrackRow({
   const { busyId: cacheBusyId, cache } = useOfflineCacheTrack();
 
   const [menuOpen, setMenuOpen] = useState(false);
+  const [mobileMoreOpen, setMobileMoreOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement | null>(null);
+  const mobileMoreRef = useRef<HTMLDivElement | null>(null);
 
   const isCurrent = currentTrack?.id === track.id;
   const playingThis = isCurrent && isPlaying;
@@ -67,22 +70,32 @@ export function TrackRow({
   const offline = track.source === 'local-device' || Boolean(track.offline);
 
   useEffect(() => {
-    if (!menuOpen) return;
-    const onPointerDown = (event: PointerEvent) => {
+    if (!menuOpen && !mobileMoreOpen) return;
+    const handleClose = (event: PointerEvent) => {
       if (menuRef.current && !menuRef.current.contains(event.target as Node)) {
-        setMenuOpen(false);
+        if (mobileMoreRef.current && !mobileMoreRef.current.contains(event.target as Node)) {
+          setMenuOpen(false);
+          setMobileMoreOpen(false);
+        } else {
+          setMenuOpen(false);
+        }
+      } else if (mobileMoreRef.current && !mobileMoreRef.current.contains(event.target as Node)) {
+        setMobileMoreOpen(false);
       }
     };
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setMenuOpen(false);
+      if (event.key === 'Escape') {
+        setMenuOpen(false);
+        setMobileMoreOpen(false);
+      }
     };
-    document.addEventListener('pointerdown', onPointerDown);
+    document.addEventListener('pointerdown', handleClose);
     document.addEventListener('keydown', onKey);
     return () => {
-      document.removeEventListener('pointerdown', onPointerDown);
+      document.removeEventListener('pointerdown', handleClose);
       document.removeEventListener('keydown', onKey);
     };
-  }, [menuOpen]);
+  }, [menuOpen, mobileMoreOpen]);
 
   const addToPlaylist = (playlistId: string) => {
     const playlist = playlists.find((item) => item.id === playlistId);
@@ -283,15 +296,16 @@ export function TrackRow({
         </IconButton>
 
         {/* Mobile: More Actions button (⋮) - opens popover menu */}
-        <div className="relative sm:hidden" ref={menuRef}>
+        <div className="relative sm:hidden" ref={mobileMoreRef}>
           <IconButton
             label="More actions"
             small
-            onClick={() => setMenuOpen((open) => !open)}
+            active={mobileMoreOpen}
+            onClick={() => setMobileMoreOpen((open) => !open)}
           >
-            <X size={15} />
+            <MoreVertical size={15} />
           </IconButton>
-          {menuOpen && !track.offline ? (
+          {mobileMoreOpen ? (
             <div className="absolute right-0 top-9 z-30 w-48 rounded-2xl border border-[var(--border-strong)] bg-[var(--surface-solid)] p-1.5 shadow-2xl">
               <p className="px-2.5 pb-1 pt-1.5 text-[10px] font-semibold uppercase tracking-wider text-[var(--text-faint)]">
                 More actions
@@ -301,52 +315,60 @@ export function TrackRow({
                   <button
                     type="button"
                     onClick={() => {
-                      setMenuOpen(false);
+                      setMobileMoreOpen(false);
                       void cache(track);
                     }}
                     className="flex items-center gap-2 rounded-xl px-2.5 py-1.5 text-left text-xs font-medium text-[var(--text)] transition-colors hover:bg-[var(--surface-3)]"
                   >
-                    <CloudDownload size={14} />
+                    {caching ? (
+                      <CloudDownload size={14} className="animate-pulse" />
+                    ) : (
+                      <CloudDownload size={14} />
+                    )}
                     Save for offline
                   </button>
                 ) : null}
                 <button
                   type="button"
                   onClick={() => {
-                    setMenuOpen(false);
+                    setMobileMoreOpen(false);
                     void download(track);
                   }}
+                  disabled={downloading}
                   className="flex items-center gap-2 rounded-xl px-2.5 py-1.5 text-left text-xs font-medium text-[var(--text)] transition-colors hover:bg-[var(--surface-3)]"
                 >
-                  <Download size={14} />
+                  {downloading ? (
+                    <Download size={14} className="animate-pulse" />
+                  ) : (
+                    <Download size={14} />
+                  )}
                   Download MP3
                 </button>
                 {playlists.length > 0 ? (
-                  <div>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setMenuOpen(false);
-                        // Focus on playlist selection
-                      }}
-                      className="flex w-full items-center gap-2 rounded-xl px-2.5 py-1.5 text-left text-xs font-medium text-[var(--text)] transition-colors hover:bg-[var(--surface-3)]"
-                    >
-                      <ListPlus size={14} />
-                      Add to playlist
-                    </button>
-                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMobileMoreOpen(false);
+                      // Reuse the desktop playlist menu on mobile too by opening it
+                      setMenuOpen(true);
+                    }}
+                    className="flex w-full items-center gap-2 rounded-xl px-2.5 py-1.5 text-left text-xs font-medium text-[var(--text)] transition-colors hover:bg-[var(--surface-3)]"
+                  >
+                    <ListPlus size={14} />
+                    Add to playlist
+                  </button>
                 ) : null}
                 {onRemove ? (
                   <button
                     type="button"
                     onClick={() => {
-                      setMenuOpen(false);
+                      setMobileMoreOpen(false);
                       onRemove();
                     }}
                     className="flex items-center gap-2 rounded-xl px-2.5 py-1.5 text-left text-xs font-medium text-[var(--text)] transition-colors hover:bg-[var(--surface-3)]"
                   >
                     <Trash2 size={14} />
-                    Remove from library
+                    Remove
                   </button>
                 ) : null}
               </div>
