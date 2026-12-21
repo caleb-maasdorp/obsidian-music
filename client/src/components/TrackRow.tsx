@@ -53,8 +53,6 @@ export function TrackRow({
   const toggleLike = useStore((state) => state.toggleLike);
   const updatePlaylist = useStore((state) => state.updatePlaylist);
   const notify = useStore((state) => state.notify);
-  const openArtistPage = useStore((state) => state.openArtistPage);
-  const openAlbumPage = useStore((state) => state.openAlbumPage);
   const addToQueue = useStore((state) => state.addToQueue);
   const playNext = useStore((state) => state.playNext);
   const openTrackContextMenu = useStore((state) => state.openTrackContextMenu);
@@ -170,38 +168,13 @@ export function TrackRow({
         ) : null}
       </button>
 
-      <div className="min-w-0 flex-1 pl-2">
-        <button
-          type="button"
-          onClick={() => playTrack(track, context)}
-          aria-label={playingThis ? `Pause ${track.title}` : `Play ${track.title}`}
-          className="hover:underline cursor-pointer transition-colors duration-150"
-        >
-          <span className="block truncate text-[13.5px] font-semibold leading-snug">
-            {track.title}
-          </span>
-        </button>
-        <button
-          type="button"
-          onClick={() => openArtistPage({ name: track.artist })}
-          aria-label={`Open artist page for ${track.artist}`}
-          className="hover:underline cursor-pointer transition-colors duration-150 mt-1"
-        >
-          <span className="block truncate text-[13.5px] font-semibold leading-snug">
-            {track.artist}
-          </span>
-        </button>
-        {showAlbum ? (
-          <button
-            type="button"
-            onClick={() => openAlbumPage({ title: track.album, artist: track.artist })}
-            aria-label={`Open album page for ${track.album}`}
-            className="hover:underline cursor-pointer transition-colors duration-150 mt-0.5 text-xs text-[var(--text-muted)]"
-          >
-            <span>&middot;</span>
-            <span className="truncate sm:inline">{track.album}</span>
-          </button>
-        ) : null}
+      <div className="flex flex-col min-w-0 flex-1 space-y-1">
+        <p className="font-medium text-white truncate">
+          {track.title}
+        </p>
+        <p className="text-xs text-zinc-400 hover:underline cursor-pointer truncate">
+          {track.artist} · {showAlbum ? track.album : 'Single'}
+        </p>
       </div>
 
       <div className="hidden flex-shrink-0 items-center gap-2 lg:flex">

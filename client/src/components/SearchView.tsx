@@ -183,6 +183,7 @@ export function SearchView() {
   const previewDrop = useStore((state) => state.previewDrop);
   const openArtistPage = useStore((state) => state.openArtistPage);
   const openAlbumPage = useStore((state) => state.openAlbumPage);
+  const openTrackContextMenu = useStore((state) => state.openTrackContextMenu);
   const notify = useStore((state) => state.notify);
   const { busyId: downloadBusyId, download } = useDownloadTrack();
   const { busyId: cacheBusyId, cache } = useOfflineCacheTrack();
@@ -603,6 +604,10 @@ export function SearchView() {
                     <div
                       key={track.id}
                       className="group flex items-center gap-3 rounded-2xl px-2 py-2 transition-colors hover:bg-[var(--surface-2)] sm:px-3"
+                      onContextMenu={(e) => {
+                        e.preventDefault();
+                        openTrackContextMenu(track, e.clientX, e.clientY);
+                      }}
                     >
                       <button
                         type="button"
