@@ -20,17 +20,17 @@ export function SyncModal({
   isOpen: boolean;
   setIsOpen: (open: boolean) => void;
 }) {
+  const { notify: storeNotify } = useStore();
+  const storeNotifyFn = (msg: string, kind: 'info' | 'success' | 'error' = 'info') => {
+    storeNotify?.(msg, kind);
+  };
+
   const [code, setCode] = useState<string>('');
   const [manualCode, setManualCode] = useState<string>('');
   const [manualAttempts, setManualAttempts] = useState<number>(0);
   const [qrData, setQrData] = useState<{ code: string; token: string } | null>(null);
   const [pairingConfirmed, setPairingConfirmed] = useState<boolean>(false);
   const [syncing, setSyncing] = useState<boolean>(false);
-  const { notify: storeNotify } = useStore();
-
-  const storeNotifyFn = (msg: string, kind: 'info' | 'success' | 'error' = 'info') => {
-    storeNotify?.(msg, kind);
-  };
 
   if (!isOpen) return null;
 

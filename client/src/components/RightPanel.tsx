@@ -23,7 +23,10 @@ export function RightPanel() {
 
   return (
     <aside
-      className={cx('right-panel glass hidden lg:flex lg:flex-col', !open && 'closed')}
+      className={cx(
+        'right-panel glass w-80 shrink-0 border-l border-white/10 bg-zinc-950/95 hidden lg:block',
+        !open && 'closed',
+      )}
       aria-label={mode === 'queue' ? 'Playback queue' : 'Lyrics'}
       aria-hidden={!open}
     >
@@ -36,8 +39,7 @@ export function RightPanel() {
             mode === 'queue'
               ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
               : 'text-[var(--text-muted)] hover:bg-[var(--surface-3)] hover:text-[var(--text)]',
-          )}
-        >
+          )}>
           <ListMusic size={15} /> Queue
           <span className="tabular-nums text-[11px] opacity-70">{player.queue.length}</span>
         </button>
@@ -49,8 +51,7 @@ export function RightPanel() {
             mode === 'lyrics'
               ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
               : 'text-[var(--text-muted)] hover:bg-[var(--surface-3)] hover:text-[var(--text)]',
-          )}
-        >
+          )}>
           <Mic2 size={15} /> Lyrics
         </button>
         <button
@@ -61,8 +62,7 @@ export function RightPanel() {
           onClick={() => {
             setShowQueue(false);
             setShowLyrics(false);
-          }}
-        >
+          }}>
           <X size={17} />
         </button>
       </div>
@@ -124,8 +124,7 @@ export function RightPanel() {
                   newQueue.push(first);
                   return { player: { ...prev.player, queue: newQueue } };
                 });
-              }}
-            >
+              }}>
               <ArrowLeft size={12} /> Move Up
             </button>
             <button
@@ -140,8 +139,7 @@ export function RightPanel() {
                   newQueue.unshift(last);
                   return { player: { ...prev.player, queue: newQueue } };
                 });
-              }}
-            >
+              }}>
               <ArrowRight size={12} /> Move Down
             </button>
             <button
@@ -153,8 +151,7 @@ export function RightPanel() {
                   if (prev.player.queue.length === 0) return prev;
                   return { player: { ...prev.player, queue: [] } };
                 });
-              }}
-            >
+              }}>
               <Trash2 size={12} /> Clear
             </button>
           </div>
@@ -209,16 +206,17 @@ export function RightPanel() {
             <div className="flex items-center gap-2 text-[10px] text-[var(--text-faint)] mt-1">
               {lyrics?.geniusCredits?.producers?.length
                 ? (
-                  <span>Prod: {lyrics.geniusCredits.producers.join(', ')}</span>
-                )
+                    <span>Prod: {lyrics.geniusCredits.producers.join(', ')}</span>
+                  )
                 : null}
               {lyrics?.geniusCredits?.writers?.length
                 ? (
-                  <span>Wrt: {lyrics.geniusCredits.writers.join(', ')}</span>
-                )
+                    <span>Wrt: {lyrics.geniusCredits.writers.join(', ')}</span>
+                  )
                 : null}
             </div>
           )}
+
           </div>
 
           {status === 'loading' ? (

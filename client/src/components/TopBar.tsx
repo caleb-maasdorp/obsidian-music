@@ -44,19 +44,16 @@ export function TopBar({ online }: { online: boolean }) {
       // Don't interfere if user is typing in a form element
       if (event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement) return;
 
-      // Ctrl+K or Cmd+K focuses the search bar
+      // Ctrl+K or Cmd+K focuses the search bar / navigates to Search view
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
         event.preventDefault();
-        setSearchVisible(true);
-        setTimeout(() => {
-          // TODO: focus the input via a ref
-        }, 10);
+        setActiveView('search');
       }
 
       // / key (when not in a search-like context) focuses the search bar
       if (event.key === '/' && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
         event.preventDefault();
-        setSearchVisible(true);
+        setActiveView('search');
       }
 
       // Ctrl+Shift+S navigates to Search tab
@@ -95,7 +92,7 @@ export function TopBar({ online }: { online: boolean }) {
           title={online ? 'Online - catalogs and lyrics are reachable' : 'Offline - your library and cached tracks still play'}
         >
           {online ? <Wifi size={12} /> : <WifiOff size={12} />}
-          <span className="hidden sm:inline">{online ? 'Online' : 'Offline'}</span>
+          <span className="sm:inline">{online ? 'Online' : 'Offline'}</span>
         </span>
 
         {/* Global search bar - visible when search is focused/open */}
@@ -116,7 +113,7 @@ export function TopBar({ online }: { online: boolean }) {
                 }
               }}
               className="input rounded-lg border border-[var(--border)] px-3 py-2 text-[13px] font-medium placeholder-[Search tracks, artists, albums, or playlists.] focus:outline-none focus:ring-2 focus:ring-[var(--accent)] focus:border-[var(--accent)]"
-              placeholder="Search tracks, artists, albums, or playlists... (Ctrl+K or /)"
+              placeholder="Search tracks, artists, albums, or playlists..."
             />
             <button
               type="button"
@@ -130,29 +127,16 @@ export function TopBar({ online }: { online: boolean }) {
             </button>
           </div>
         ) : (
-          // Search button that opens the search bar
+          // Search trigger button – navigates to Search view
           <IconButton
             label="Search"
             small
-            onClick={() => setSearchVisible(true)}
+            onClick={() => setActiveView('search')}
             className="flex items-center gap-2 rounded-lg border border-[var(--border)] px-3 py-2 text-[11px] hover:bg-[var(--surface-3)]"
           >
             <Search size={17} /> Search
           </IconButton>
         )}
-
-        <span
-          className={cx(
-            'inline-flex flex-shrink-0 items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-semibold',
-            online
-              ? 'border-[var(--border)] bg-[var(--surface-2)] text-[var(--text-muted)]'
-              : 'border-amber-400/30 bg-amber-400/10 text-amber-200',
-          )}
-          title={online ? 'Online - catalogs and lyrics are reachable' : 'Offline - your library and cached tracks still play'}
-        >
-          {online ? <Wifi size={12} /> : <WifiOff size={12} />}
-          <span className="hidden sm:inline">{online ? 'Online' : 'Offline'}</span>
-        </span>
 
         <IconButton
           label="Queue"
@@ -181,7 +165,6 @@ export function TopBar({ online }: { online: boolean }) {
         >
           <Settings size={17} />
         </IconButton>
-        {/* Sync Devices button - visible on desktop (sm+) next to Online badge */}
         <IconButton
           label="Sync Devices"
           small
@@ -190,6 +173,7 @@ export function TopBar({ online }: { online: boolean }) {
         >
           <QrCode size={17} /> Sync
         </IconButton>
+        {/* Single Online badge – removed duplicate */}
       </div>
       <SyncModal isOpen={syncModalOpen} setIsOpen={setSyncModalOpen} />
     </header>

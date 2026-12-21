@@ -406,9 +406,9 @@ export function SearchView() {
     taste.followedArtists.some((item) => item.toLowerCase() === name.toLowerCase());
 
   return (
-    <div>
+    <div className="w-full max-w-full overflow-x-hidden px-4 sm:px-6">
       <div className="mb-4 flex flex-wrap items-center gap-2">
-        <div className="inline-flex rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-1">
+        <div className="inline-flex rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-1 min-w-0">
           {TABS.map((item) => {
             const Icon = item.icon;
             return (
@@ -431,7 +431,7 @@ export function SearchView() {
         </div>
       </div>
 
-      <form onSubmit={handleSubmit} className="mb-4 flex flex-col gap-2 sm:flex-row">
+      <form onSubmit={handleSubmit} className="mb-4 flex flex-col gap-2 sm:flex-row min-w-0">
         <div className="relative flex-1">
           <Search size={17} className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-[var(--text-faint)]" />
           <input
@@ -460,7 +460,7 @@ export function SearchView() {
       </form>
 
       {tab === 'tracks' || tab === 'playlists' ? (
-        <div className="mb-4 flex flex-wrap items-center gap-2">
+        <div className="mb-4 flex flex-wrap items-center gap-2 min-w-0">
           <span className="text-xs font-medium text-[var(--text-faint)]">Sources:</span>
           {SOURCE_FILTERS.map((source) => {
             const active = sources.has(source.id);
@@ -487,7 +487,7 @@ export function SearchView() {
         <>
           {/* ===== Because You Listen To ===== */}
           {taste.seeds.length > 0 || taste.followedArtists.length > 0 ? (
-            <div className="mb-5 flex flex-wrap items-center gap-2">
+            <div className="mb-5 flex flex-wrap items-center gap-2 min-w-0">
               <span className="text-xs font-medium text-[var(--text-faint)]">Because You Listen To</span>
               {tasteSeeds.map((artistName) => {
                 const following = isFollowing(artistName);
@@ -508,7 +508,7 @@ export function SearchView() {
           ) : null}
 
           {/* ===== Mood & Subgenre Tiles ===== */}
-          <div className="mb-5 flex flex-wrap items-center gap-2">
+          <div className="mb-5 flex flex-wrap items-center gap-2 min-w-0">
             <span className="text-xs font-medium text-[var(--text-faint)]">Mood:</span>
             {MOODS.map((mood) => (
               <button
@@ -594,7 +594,7 @@ export function SearchView() {
               </button>
             </div>
             <SectionCard className="p-2 sm:p-3">
-              <div className="stagger-list flex flex-col gap-0.5">
+              <div className="stagger-list flex flex-col gap-0.5 min-w-0">
                 {tracks.map((track) => {
                   const added = addedIds.has(track.id);
                   const isYouTube = track.source === 'youtube' || !track.audioUrl;
@@ -789,7 +789,7 @@ export function SearchView() {
             </div>
           </SectionCard>
         ) : (
-          <div className="stagger-list grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+          <div className="stagger-list grid gap-4 sm:grid-cols-2 xl:grid-cols-3 min-w-0">
             {playlists.map((playlist) => {
               const expanded = expandedPlaylist === playlist.id;
               const busy = playlistBusy === playlist.id;
@@ -894,7 +894,7 @@ export function SearchView() {
             </div>
           </SectionCard>
         ) : (
-          <div className="stagger-list grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+          <div className="stagger-list grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 min-w-0">
             {artists.map((artist) => {
               const following = isFollowing(artist.name);
               const portrait = artist.avatarUrl || artist.coverArt;
@@ -951,7 +951,7 @@ export function SearchView() {
             </div>
           </SectionCard>
         ) : (
-          <div className="stagger-list grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+          <div className="stagger-list grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 min-w-0">
             {albums.map((album) => (
               <div
                 key={album.id}

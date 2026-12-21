@@ -9,6 +9,7 @@ import {
   HardDrive,
   Info,
   Loader2,
+  MonitorPlay,
   Palette,
   QrCode,
   RefreshCw,
@@ -22,7 +23,6 @@ import { useStore } from '../store';
 import type { HealthResponse, ThemeId } from '../types';
 import { formatBytes, cx } from '../utils/format';
 import { clearAudioStore, getAudioStats } from '../utils/idb';
-import { ApiSettingsCard } from './ApiSettingsCard';
 import { SectionCard } from './common';
 
 const THEMES: Array<{ id: ThemeId; name: string; description: string; swatches: string[] }> = [
@@ -122,7 +122,7 @@ export function SettingsView() {
     }
   };
 
-  const offlineCount = library.filter((track) => track.source === 'local-device' || track.offline).length;
+  const offlineCount = stats?.count ?? 0;
 
   return (
     <div>
@@ -167,9 +167,6 @@ export function SettingsView() {
       </SectionCard>
 
       <div className="grid gap-5 xl:grid-cols-2">
-        {/* ===== Modules & APIs ===== */}
-        <ApiSettingsCard />
-
         {/* ===== Appearance ===== */}
         <SectionCard>
           <div className="mb-4 flex items-center gap-2.5">
@@ -211,6 +208,30 @@ export function SettingsView() {
                 </button>
               );
             })}
+          </div>
+        </SectionCard>
+
+        {/* ===== System status ===== */}
+        <SectionCard>
+          <div className="mb-4 flex items-center gap-2.5">
+            <MonitorPlay size={18} className="text-[var(--accent)]" />
+            <h2 className="text-base font-bold">System status</h2>
+          </div>
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+            <div className="rounded-xl bg-[var(--surface-2)] p-3">
+              <p className="tabular-nums text-sm font-medium">{health?.status || '—'}</p>
+              <p className="mt-0.5 text-[10px] text-[var(--text-muted)]">Server status</p>
+            </div>
+            <div className="rounded-xl bg-[var(--surface-2)] p-3">
+              <p className="tabular-nums text-sm font-medium">{health?.version || '—'}</p>
+              <p className="mt-0.5 text-[10px] text-[var(--text-muted)]">Version</p>
+            </div>
+            <div className="rounded-xl bg-[var(--surface-2)] p-3">
+              <p className="tabular-nums text-sm font-medium">
+                {health?.services?.ai ? 'LLM configured' : 'Built-in engine'}
+              </p>
+              <p className="mt-0.5 text-[10px] text-[var(--text-muted)]">AI engine</p>
+            </div>
           </div>
         </SectionCard>
 
