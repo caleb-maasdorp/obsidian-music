@@ -1,9 +1,9 @@
 import { useEffect, useState, type ButtonHTMLAttributes, type ReactNode } from 'react';
+import { Music } from 'lucide-react';
 import type { SourceAdapterType } from '../types';
 import { cx, sourceLabel } from '../utils/format';
-import { PLACEHOLDER_COVER } from '../utils/placeholder';
 
-/** Cover image with graceful fallback to the inline placeholder. */
+/** Cover image with graceful fallback to a dark gradient + Lucide icon. */
 export function Cover({
   src,
   alt,
@@ -20,16 +20,37 @@ export function Cover({
     setFailed(false);
   }, [src]);
 
-  const finalSrc = !src || failed ? PLACEHOLDER_COVER : src;
+  const hasSource = !!src && !failed;
   return (
-    <img
-      src={finalSrc}
-      alt={alt}
-      loading="lazy"
-      draggable={false}
-      onError={() => setFailed(true)}
-      className={cx('flex-shrink-0 bg-black/30 object-cover', rounded, className)}
-    />
+    <div
+      className={cx(
+        'flex-shrink-0',
+        rounded,
+        className,
+        hasSource ? 'bg-black/30 object-cover' : 'flex items-center justify-center bg-black/50',
+      )}
+    >
+      {hasSource ? (
+        <img
+          src={src}
+          alt={alt}
+          loading="lazy"
+          draggable={false}
+          onError={() => setFailed(true)}
+        />
+      ) : (
+        <div
+          className="w-full h-full rounded-xl flex items-center justify-center"
+          style={{ background: 'linear-gradient(135deg, #1a1a2e 0%, #16213e 100%)' }}
+        >
+          <Music
+            size={24}
+            className="h-6 w-6 text-white/60"
+            style={{ width: '1.25rem', height: '1.25rem' }}
+          />
+        </div>
+      )}
+    </div>
   );
 }
 

@@ -6,7 +6,6 @@ import {
   FileAudio,
   FolderOpen,
   Heart,
-  Library,
   Loader2,
   Search,
   Upload,
@@ -16,7 +15,7 @@ import { useStore } from '../store';
 import type { Track } from '../types';
 import { cx } from '../utils/format';
 import { importLocalFiles } from '../utils/import';
-import { EmptyState, PageHeader, SectionCard } from './common';
+import { EmptyState, SectionCard } from './common';
 import { TrackRow } from './TrackRow';
 
 type Filter = 'all' | 'liked' | 'offline';
@@ -155,36 +154,21 @@ export function LibraryView() {
       onDrop={handleDrop}
       className="relative"
     >
-      <PageHeader
-        title="Your Library"
-        subtitle="Local files and saved catalog tracks, stored in IndexedDB so your music works offline."
-        icon={<Library size={20} />}
-        actions={
-          <>
-            <input
-              ref={inputRef}
-              type="file"
-              accept="audio/*,.mp3,.m4a,.aac,.flac,.wav,.ogg,.oga,.opus,.webm"
-              multiple
-              className="hidden"
-              onChange={(event) => {
-                const files = event.target.files;
-                if (files && files.length > 0) void importFiles(files);
-                event.target.value = '';
-              }}
-            />
-            <button
-              type="button"
-              className="btn btn-primary"
-              disabled={Boolean(importing)}
-              onClick={() => inputRef.current?.click()}
-            >
-              {importing ? <Loader2 size={16} className="animate-spin" /> : <Upload size={16} />}
-              {importing ? `Importing ${importing.done}/${importing.total}` : 'Import audio files'}
-            </button>
-          </>
-        }
-      />
+      {/* === Gradient Hero Banner === */}
+      <div className="bg-gradient-to-b from-indigo-700/70 via-purple-950/35 to-transparent -mx-6 -mt-6 px-6 pt-8 pb-6">
+        <div className="relative">
+          <div className="w-28 h-28 sm:w-36 sm:h-36 rounded-xl shadow-2xl bg-indigo-500/20 border border-indigo-500/50 flex items-center justify-center mb-4">
+            <Heart size={28} className="text-ind-400" />
+          </div>
+          <h1 className="text-3xl font-bold tracking-tight sm:text-xl">Your Library</h1>
+          <p className="mt-2 text-[var(--text-muted)]">1,234 tracks · Local files and cached catalog</p>
+          <div className="mt-4 flex items-center gap-2">
+            <span className="chip chip-primary filter-chip all active">All</span>
+            <span className="chip chip-primary filter-chip liked">Liked</span>
+            <span className="chip chip-primary filter-chip offline">Offline</span>
+          </div>
+        </div>
+      </div>
 
       {importing ? (
         <SectionCard className="mb-4">
@@ -323,7 +307,7 @@ export function LibraryView() {
             </SectionCard>
           ) : (
             <SectionCard className="p-2 sm:p-3">
-              <div className="stagger-list flex flex-col gap-0.5">
+              <div className="stagger-list flex flex-row gap-4">
                 {filtered.map((track, index) => (
                   <TrackRow
                     key={track.id}
