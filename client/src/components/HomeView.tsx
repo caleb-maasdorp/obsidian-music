@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import {
   Check,
   CircleAlert,
@@ -141,6 +141,17 @@ export function HomeView() {
   const [releasesLoading, setReleasesLoading] = useState(false);
   const [trending, setTrending] = useState<Track[]>([]);
   const [trendingLoading, setTrendingLoading] = useState(false);
+
+  // Deduplicate artists by normalized name (so e.g. `Sade` and `Sadé` collapse to one card)
+  const dedupedRecommendedArtists = useMemo(() => {
+    const seen = new Set<string>();
+    return recommendedArtists.filter((artist) => {
+      const key = artist.name.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+  }, [recommendedArtists]);
 
   const followed = taste.followedArtists;
 
@@ -567,8 +578,8 @@ export function HomeView() {
 
       {/* ===== What's New Drawer ===== */}
       {showNewReleases && (
-        <div className="fixed inset-0 bg-black/70 backdrop-blur z-40 flex items-center justify-center p-4">
-          <div className="bg-[var(--surface-0)] rounded-2xl max-w-2xl w-full max-h-[80vh] overflow-y-auto border border-[var(--border)] p-6">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-md">
+          <div className="rounded-2xl max-w-2xl w-full max-h-[80vh] overflow-y-auto p-6 bg-[var(--surface-0)]">
             <div className="flex items-center justify-between mb-6">
               <h2 className="text-xl font-bold">What's New</h2>
               <button
@@ -788,8 +799,8 @@ export function HomeView() {
               <h3 className="mb-3 text-[11px] font-bold uppercase tracking-[0.16em] text-[var(--text-faint)]">
                 Artists
               </h3>
-              {recommendedArtists.length > 0 ? (
-                renderArtistCards(recommendedArtists)
+              {dedupedRecommendedArtists.length > 0 ? (
+                renderArtistCards(dedupedRecommendedArtists)
               ) : (
                 <p className="text-xs text-[var(--text-muted)]">No artist recommendations right now.</p>
               )}
@@ -829,13 +840,13 @@ export function HomeView() {
               Follow an artist from the Recommended shelf above (or from Search &rarr; Artists) and their newest albums
               plus SoundCloud drops will appear automatically.
             </p>
-            {recommendedArtists.length > 0 ? (
+            {dedupedRecommendedArtists.length > 0 ? (
               <button
                 type="button"
                 className="btn btn-primary btn-sm mt-3"
-                onClick={() => handleToggleFollow(recommendedArtists[0].name)}
+                onClick={() => handleToggleFollow(dedupedRecommendedArtists[0].name)}
               >
-                <Plus size={14} /> Follow {recommendedArtists[0].name}
+                <Plus size={14} /> Follow {dedupedRecommendedArtists[0].name}
               </button>
             ) : null}
           </div>

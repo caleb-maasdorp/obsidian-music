@@ -492,7 +492,6 @@ textarea.input {
 }
 
 .app-sidebar {
-  position: fixed;
   top: 0;
   left: 0;
   bottom: 0;
@@ -504,7 +503,7 @@ textarea.input {
   background-color: var(--chrome);
   transform: translateX(0);
   transition: width 0.36s cubic-bezier(0.32, 0.72, 0, 1),
-    transform 0.42s cubic-bezier(0.32, 0.72, 0, 1), background-color 0.3s ease;
+    background-color 0.3s ease;
 }
 
 .app-main {
