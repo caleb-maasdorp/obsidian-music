@@ -3,20 +3,24 @@ import {
   Camera,
   ChevronDown,
   CloudDownload,
+  Copy,
   Disc3,
   Download,
   Heart,
   Loader2,
+  Maximize2,
   Mic2,
   MonitorPlay,
   MoreHorizontal,
   Pause,
   Pencil,
   Play,
+  Quote,
   Repeat,
   Repeat2,
   Save,
   Search,
+  Share2,
   Shuffle,
   SkipBack,
   SkipForward,
@@ -33,7 +37,8 @@ import { useStore } from '../store';
 import type { EnrichedMetadata, LyricsData, Track } from '../types';
 import { cx, formatTime } from '../utils/format';
 import { setCachedLyrics } from '../utils/idb';
-import { lyricsCacheKey, parseLrc } from '../utils/lyrics';
+import { findActiveLyricIndex, lyricsCacheKey, parseLrc } from '../utils/lyrics';
+import { renderLyricQuote, type LyricQuoteBackground, type LyricQuoteRatio } from '../utils/lyricQuote';
 import { renderStoryCard } from '../utils/storyCard';
 import { Cover, IconButton } from './common';
 import { LyricsSourceNote, LyricsView } from './LyricsView';
@@ -63,6 +68,14 @@ function fallbackPalette(seed: string): string[] {
     `hsl(${(base + 140) % 360} 70% 50%)`,
     `hsl(${(base + 220) % 360} 65% 45%)`,
   ];
+}
+
+/** Applies an alpha channel to palette colors (rgb/rgba/hsl/hsla strings). */
+function withAlpha(color: string, alpha: number): string {
+  const numbers = color.match(/[\d.]+/g);
+  if (!numbers || numbers.length < 3) return color;
+  if (color.startsWith('hsl')) return `hsla(${numbers[0]}, ${numbers[1]}%, ${numbers[2]}%, ${alpha})`;
+  return `rgba(${numbers[0]}, ${numbers[1]}, ${numbers[2]}, ${alpha})`;
 }
 
 /** Samples dominant cover colors on a tiny canvas; falls back to a deterministic palette. */
@@ -185,8 +198,19 @@ export function FullScreenPlayer() {
   const { busyId: downloadBusyId, download } = useDownloadTrack();
   const { busyId: cacheBusyId, cache } = useOfflineCacheTrack();
 
+  // Lines available for the 1–3 line lyric quote share (synced lines, or plain text lines).
+  const quoteSource = useMemo(() => {
+    const lrc = lyrics?.type === 'lrc' ? lyrics.lines ?? [] : [];
+    if (lrc.length > 0) return lrc.map((line) => line.text);
+    const raw = lyrics?.text ?? track?.lyrics?.text ?? '';
+    return raw
+      .split(/\r?\n/)
+      .map((line) => line.replace(/\[\d{1,3}:\d{1,2}(?:[.:]\d{1,3})?\]/g, '').trim())
+      .filter(Boolean);
+  }, [lyrics, track?.lyrics?.text]);
+
   // Lyrics + share modals
-  const [modal, setModal] = useState<'none' | 'search' | 'custom' | 'share'>('none');
+  const [modal, setModal] = useState<'none' | 'search' | 'custom' | 'share' | 'lyric-share'>('none');
   const [manualTrack, setManualTrack] = useState('');
   const [manualArtist, setManualArtist] = useState('');
   const [manualAlbum, setManualAlbum] = useState('');
@@ -206,6 +230,16 @@ export function FullScreenPlayer() {
   const [lyricsMenuOpen, setLyricsMenuOpen] = useState(false);
   const moreRef = useRef<HTMLDivElement | null>(null);
   const lyricsMenuRef = useRef<HTMLDivElement | null>(null);
+
+  // Karaoke (full-screen lyrics) + 1–3 line lyric quote sharing
+  const [karaoke, setKaraoke] = useState(false);
+  const [quoteSel, setQuoteSel] = useState<{ start: number; count: number } | null>(null);
+  const [quoteBg, setQuoteBg] = useState<LyricQuoteBackground>('gradient');
+  const [quoteRatio, setQuoteRatio] = useState<LyricQuoteRatio>('9:16');
+  const [quoteReady, setQuoteReady] = useState(false);
+  const [quoteBusy, setQuoteBusy] = useState(false);
+  const [quoteError, setQuoteError] = useState<string | null>(null);
+  const quoteCanvasRef = useRef<HTMLCanvasElement | null>(null);
 
   // Swipe-down-to-close gesture (mobile) + video resume state.
   const dragStartY = useRef<number | null>(null);
@@ -237,6 +271,10 @@ export function FullScreenPlayer() {
       setShareError(null);
       setMoreOpen(false);
       setLyricsMenuOpen(false);
+      setKaraoke(false);
+      setQuoteSel(null);
+      setQuoteReady(false);
+      setQuoteError(null);
       setVideoStreamUrl(null);
       setVideoPlaying(false);
       setVideoTime(0);
@@ -330,6 +368,44 @@ export function FullScreenPlayer() {
     };
   }, [open, track?.coverArt, track?.title, track?.artist]);
 
+  // Render the 1–3 line lyric quote card whenever the selection or style changes.
+  useEffect(() => {
+    if (modal !== 'lyric-share' || !track) return;
+    const canvas = quoteCanvasRef.current;
+    if (!canvas) return;
+    const lines = quoteSel ? quoteSource.slice(quoteSel.start, quoteSel.start + quoteSel.count) : [];
+    if (lines.length === 0) {
+      setQuoteReady(false);
+      return;
+    }
+    let cancelled = false;
+    setQuoteBusy(true);
+    setQuoteError(null);
+    void renderLyricQuote(
+      canvas,
+      {
+        lines,
+        title: track.title,
+        artist: track.artist,
+        coverArt: track.coverArt || enrichment?.artworkFull,
+      },
+      palette,
+      { background: quoteBg, ratio: quoteRatio },
+    )
+      .then(() => {
+        if (!cancelled) setQuoteReady(true);
+      })
+      .catch((error: unknown) => {
+        if (!cancelled) setQuoteError(getErrorMessage(error));
+      })
+      .finally(() => {
+        if (!cancelled) setQuoteBusy(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [modal, track, palette, quoteBg, quoteRatio, quoteSel, quoteSource, enrichment?.artworkFull]);
+
   // Escape closes the full-screen player, an open ••• menu, or the active modal.
   useEffect(() => {
     if (!open) return;
@@ -337,6 +413,10 @@ export function FullScreenPlayer() {
       if (event.key !== 'Escape') return;
       if (modal !== 'none') {
         setModal('none');
+        return;
+      }
+      if (karaoke) {
+        setKaraoke(false);
         return;
       }
       if (moreOpen || lyricsMenuOpen) {
@@ -348,7 +428,7 @@ export function FullScreenPlayer() {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [open, modal, moreOpen, lyricsMenuOpen, setShowFullScreen]);
+  }, [open, modal, karaoke, moreOpen, lyricsMenuOpen, setShowFullScreen]);
 
   // Clicks outside either ••• popover close it.
   useEffect(() => {
@@ -564,6 +644,68 @@ export function FullScreenPlayer() {
     }
   };
 
+  // ===== 1–3 line lyric quote share =====
+  const selectQuoteLine = (index: number) => {
+    setQuoteSel((prev) => {
+      if (!prev) return { start: index, count: 1 };
+      const end = prev.start + prev.count - 1;
+      if (index >= prev.start && index <= end) return { start: index, count: 1 };
+      if (index === end + 1 && prev.count < 3) return { start: prev.start, count: prev.count + 1 };
+      if (index === prev.start - 1 && prev.count < 3) return { start: index, count: prev.count + 1 };
+      return { start: index, count: 1 };
+    });
+  };
+
+  const openLyricShare = () => {
+    const lrc = lyrics?.type === 'lrc' ? lyrics.lines ?? [] : [];
+    const active = lrc.length > 0 ? findActiveLyricIndex(lrc, player.currentTime) : -1;
+    const start = quoteSource.length > 0 ? Math.max(0, Math.min(active, quoteSource.length - 1)) : 0;
+    setQuoteSel(quoteSource.length > 0 ? { start, count: 1 } : null);
+    setQuoteBg('gradient');
+    setQuoteRatio('9:16');
+    setQuoteReady(false);
+    setQuoteError(null);
+    setLyricsMenuOpen(false);
+    setModal('lyric-share');
+  };
+
+  const saveQuoteCard = () => {
+    const canvas = quoteCanvasRef.current;
+    if (!canvas || !track || !quoteReady) return;
+    try {
+      const dataUrl = canvas.toDataURL('image/png');
+      const link = document.createElement('a');
+      const safeName = `${track.artist} - ${track.title} - Lyric Quote`.replace(/[\\/:*?"<>|]+/g, ' ').trim();
+      link.href = dataUrl;
+      link.download = `${safeName || 'lyric-quote'}.png`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      notify('Lyric quote saved as PNG.', 'success');
+    } catch (error) {
+      notify(getErrorMessage(error), 'error');
+    }
+  };
+
+  const copyQuoteCard = () => {
+    const canvas = quoteCanvasRef.current;
+    if (!canvas || !quoteReady) return;
+    if (typeof ClipboardItem === 'undefined' || !navigator.clipboard?.write) {
+      notify('Copying images is not supported in this browser.', 'error');
+      return;
+    }
+    canvas.toBlob((blob) => {
+      if (!blob) {
+        notify('Could not prepare the lyric quote image.', 'error');
+        return;
+      }
+      navigator.clipboard
+        .write([new ClipboardItem({ 'image/png': blob })])
+        .then(() => notify('Lyric quote copied to clipboard.', 'success'))
+        .catch((error: unknown) => notify(getErrorMessage(error), 'error'));
+    }, 'image/png');
+  };
+
   // ===== Swipe down to close (touch) =====
   const handleTouchStart = (event: TouchEvent<HTMLElement>) => {
     if (modal !== 'none' || event.touches.length !== 1) return;
@@ -633,6 +775,15 @@ export function FullScreenPlayer() {
   const caching = track ? cacheBusyId === track.id : false;
   const volumePct = Math.round((player.muted ? 0 : player.volume) * 100);
   const VolumeIcon = player.muted || player.volume === 0 ? VolumeX : player.volume < 0.5 ? Volume1 : Volume2;
+
+  // Karaoke lines (current + neighbours) for the expanded lyrics view.
+  const karaokeLyrics = lyrics?.type === 'lrc' ? lyrics.lines ?? [] : [];
+  const karaokeIndex = karaokeLyrics.length > 0 ? findActiveLyricIndex(karaokeLyrics, player.currentTime) : -1;
+  const karaokeActive = karaokeIndex >= 0 ? karaokeLyrics[karaokeIndex]?.text ?? '' : '';
+  const karaokePrev = karaokeIndex > 0 ? karaokeLyrics[karaokeIndex - 1]?.text ?? '' : '';
+  const karaokeNext =
+    karaokeIndex >= 0 && karaokeIndex < karaokeLyrics.length - 1 ? karaokeLyrics[karaokeIndex + 1]?.text ?? '' : '';
+  const quoteLines = quoteSel ? quoteSource.slice(quoteSel.start, quoteSel.start + quoteSel.count) : [];
   const menuItemClass =
     'flex w-full items-center gap-2.5 rounded-xl px-3 py-2.5 text-left text-xs font-semibold text-[var(--text)] transition-colors hover:bg-white/10 disabled:opacity-40 disabled:cursor-not-allowed';
 
@@ -983,7 +1134,7 @@ export function FullScreenPlayer() {
             </div>
           </div>
 
-          {/* ===== Right: full-height synced lyrics / music video ===== */}
+          {/* ===== Right: Spotify-style lyrics card / music video ===== */}
           <div className="mx-auto flex w-full max-w-xl flex-col gap-3 md:mx-0 md:h-[76vh] md:min-h-0 md:max-w-none md:overflow-hidden md:px-1">
             {/* Compact header row: mode pill + subtle ••• / Edit Lyrics (status noise only on hover) */}
             <div className="group/fs flex flex-shrink-0 items-center justify-between gap-2">
@@ -1056,9 +1207,40 @@ export function FullScreenPlayer() {
             </div>
 
             {mode === 'lyrics' ? (
-              <div className="flex min-h-0 flex-col md:flex-1 md:overflow-hidden">
+              <div
+                className="relative flex min-h-0 flex-col overflow-hidden rounded-3xl border border-white/10 shadow-[0_24px_70px_rgba(0,0,0,0.45)] backdrop-blur-xl md:flex-1"
+                style={{
+                  backgroundImage: `linear-gradient(155deg, ${withAlpha(colorA, 0.52)} 0%, ${withAlpha(colorB, 0.24)} 46%, rgba(8, 8, 10, 0.72) 100%)`,
+                }}
+              >
                 <div
-                  className="h-[52vh] min-h-[280px] md:h-auto md:min-h-0 md:flex-1 md:overflow-hidden"
+                  className="pointer-events-none absolute inset-0"
+                  style={{
+                    backgroundImage: `radial-gradient(95% 65% at 15% 0%, ${withAlpha(colorA, 0.34)} 0%, transparent 62%), radial-gradient(80% 60% at 100% 100%, ${withAlpha(colorB, 0.2)} 0%, transparent 65%)`,
+                  }}
+                  aria-hidden="true"
+                />
+                {/* Card top bar: Expand / Karaoke + Share Lyrics */}
+                <div className="relative z-10 flex flex-shrink-0 items-center justify-between gap-2 px-3 pt-2.5 sm:px-4">
+                  <p className="min-w-0 truncate text-[10px] font-bold uppercase tracking-[0.22em] text-white/40">
+                    Lyrics
+                  </p>
+                  <div className="flex items-center gap-0.5">
+                    <IconButton small label="Expand lyrics — karaoke mode" onClick={() => setKaraoke(true)}>
+                      <Maximize2 size={15} />
+                    </IconButton>
+                    <IconButton
+                      small
+                      label="Share lyrics"
+                      disabled={quoteSource.length === 0}
+                      onClick={openLyricShare}
+                    >
+                      <Share2 size={15} />
+                    </IconButton>
+                  </div>
+                </div>
+                <div
+                  className="relative z-10 h-[52vh] min-h-[280px] md:h-auto md:min-h-0 md:flex-1 md:overflow-hidden"
                   style={
                     status === 'ready' && lyrics?.type === 'lrc'
                       ? {
@@ -1280,7 +1462,7 @@ export function FullScreenPlayer() {
         </div>
       ) : null}
 
-      {/* ===== 8SPINE Share Card modal ===== */}
+      {/* ===== Clean (unbranded) Share Story Card modal ===== */}
       {modal === 'share' ? (
         <div
           className="absolute inset-0 z-40 flex items-end justify-center overflow-y-auto bg-black/75 p-3 backdrop-blur-sm sm:items-center sm:p-6"
@@ -1292,10 +1474,10 @@ export function FullScreenPlayer() {
             <div className="mb-3 flex w-full items-start justify-between gap-3">
               <div>
                 <h3 className="flex items-center gap-2 text-base font-bold">
-                  <Sparkles size={16} className="text-[var(--accent)]" /> 8SPINE Share Card
+                  <Sparkles size={16} className="text-[var(--accent)]" /> Share Story Card
                 </h3>
                 <p className="mt-0.5 text-xs text-[var(--text-muted)]">
-                  A 9:16 story card built from your cover art palette.
+                  A clean 9:16 story card: album art, color gradient, title, artist and subtle waveform — no branding.
                 </p>
               </div>
               <IconButton label="Close share card" small onClick={() => setModal('none')}>
@@ -1324,6 +1506,171 @@ export function FullScreenPlayer() {
               <button type="button" className="btn btn-sm" onClick={() => setModal('none')}>
                 Close
               </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
+
+      {/* ===== Lyric quote share modal: 1–3 consecutive lines, style + ratio, no branding ===== */}
+      {modal === 'lyric-share' ? (
+        <div
+          className="absolute inset-0 z-40 flex items-end justify-center overflow-y-auto bg-black/75 p-3 backdrop-blur-sm sm:items-center sm:p-6"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Share lyric quote"
+        >
+          <div className="flex max-h-[92vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-[var(--border-strong)] bg-[#0d0d10] shadow-2xl">
+            <div className="flex items-start justify-between gap-3 border-b border-white/5 px-4 py-3 sm:px-5">
+              <div>
+                <h3 className="flex items-center gap-2 text-base font-bold">
+                  <Quote size={16} className="text-[var(--accent)]" /> Share Lyric Quote
+                </h3>
+                <p className="mt-0.5 text-xs text-[var(--text-muted)]">
+                  Tap 1–3 consecutive lines, pick a background and ratio — no watermark, just the lyric and track.
+                </p>
+              </div>
+              <IconButton label="Close lyric quote" small onClick={() => setModal('none')}>
+                <X size={17} />
+              </IconButton>
+            </div>
+
+            <div className="scroll-area grid min-h-0 flex-1 gap-4 overflow-y-auto p-4 sm:grid-cols-[minmax(0,1fr)_260px] sm:p-5">
+              {/* Line picker + style controls */}
+              <div className="flex min-h-0 flex-col gap-3">
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-[10px] font-bold uppercase tracking-[0.18em] text-[var(--text-faint)]">
+                    Lyric lines
+                  </p>
+                  <span className="tabular-nums rounded-full bg-white/5 px-2 py-0.5 text-[10px] font-bold text-[var(--text-muted)]">
+                    {quoteLines.length}/3 selected
+                  </span>
+                </div>
+                {quoteSource.length === 0 ? (
+                  <p className="rounded-xl border border-white/10 bg-black/20 p-3 text-xs text-[var(--text-muted)]">
+                    No lyrics available for this track yet. Add custom lyrics first, then come back to share a quote.
+                  </p>
+                ) : (
+                  <div className="scroll-area max-h-[260px] min-h-0 overflow-y-auto rounded-xl border border-white/10 bg-black/20 p-1.5">
+                    {quoteSource.map((line, index) => {
+                      const selected =
+                        quoteSel != null && index >= quoteSel.start && index < quoteSel.start + quoteSel.count;
+                      return (
+                        <button
+                          key={`${index}-${line.slice(0, 16)}`}
+                          type="button"
+                          onClick={() => selectQuoteLine(index)}
+                          aria-pressed={selected}
+                          className={cx(
+                            'flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs font-medium transition-colors',
+                            selected
+                              ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
+                              : 'text-[var(--text-muted)] hover:bg-white/5 hover:text-[var(--text)]',
+                          )}
+                        >
+                          <span
+                            className={cx(
+                              'flex h-4 w-4 flex-shrink-0 items-center justify-center rounded-full border text-[9px] font-bold',
+                              selected
+                                ? 'border-[var(--accent)] bg-[var(--accent)] text-black'
+                                : 'border-white/15 text-transparent',
+                            )}
+                          >
+                            ✓
+                          </span>
+                          <span className="truncate">{line}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+
+                <div className="flex flex-col gap-1.5">
+                  <span className="text-[10px] font-bold uppercase tracking-[0.18em] text-[var(--text-faint)]">
+                    Background
+                  </span>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {(
+                      [
+                        ['gradient', 'Album Color Gradient'],
+                        ['cover', 'Blurred Cover Art'],
+                        ['obsidian', 'Deep Obsidian'],
+                        ['glass', 'Frosted Glass'],
+                      ] as const
+                    ).map(([value, label]) => (
+                      <button
+                        key={value}
+                        type="button"
+                        onClick={() => setQuoteBg(value)}
+                        aria-pressed={quoteBg === value}
+                        className={cx('chip active:scale-95', quoteBg === value && 'active')}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <span className="text-[10px] font-bold uppercase tracking-[0.18em] text-[var(--text-faint)]">
+                    Ratio
+                  </span>
+                  <div className="flex items-center gap-1.5">
+                    {(['9:16', '1:1'] as const).map((value) => (
+                      <button
+                        key={value}
+                        type="button"
+                        onClick={() => setQuoteRatio(value)}
+                        aria-pressed={quoteRatio === value}
+                        className={cx('chip active:scale-95', quoteRatio === value && 'active')}
+                      >
+                        {value}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+
+              {/* Preview + save/copy */}
+              <div className="flex flex-col items-center gap-3">
+                <div className="relative w-full max-w-[240px]">
+                  <canvas
+                    ref={quoteCanvasRef}
+                    className="story-canvas"
+                    style={quoteRatio === '1:1' ? { aspectRatio: '1 / 1' } : undefined}
+                    aria-label="Lyric quote preview"
+                  />
+                  {quoteBusy ? (
+                    <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 rounded-[22px] bg-black/45 text-xs text-white/80">
+                      <Loader2 size={22} className="animate-spin" />
+                      Rendering...
+                    </div>
+                  ) : null}
+                  {quoteLines.length === 0 ? (
+                    <div className="absolute inset-0 flex items-center justify-center rounded-[22px] bg-black/45 p-4 text-center text-xs text-white/70">
+                      Pick a lyric line to preview
+                    </div>
+                  ) : null}
+                </div>
+                {quoteError ? <p className="text-center text-xs text-red-300">{quoteError}</p> : null}
+                <div className="flex w-full flex-col gap-2">
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    disabled={quoteBusy || !quoteReady}
+                    onClick={saveQuoteCard}
+                  >
+                    {quoteBusy ? <Loader2 size={15} className="animate-spin" /> : <Save size={15} />} Save Image
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    disabled={quoteBusy || !quoteReady}
+                    onClick={copyQuoteCard}
+                  >
+                    <Copy size={15} /> Copy
+                  </button>
+                </div>
+              </div>
             </div>
           </div>
         </div>
@@ -1365,6 +1712,80 @@ export function FullScreenPlayer() {
               <button type="button" className="btn btn-sm btn-primary" onClick={() => void handleSaveCustomLyrics()}>
                 Save Lyrics
               </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
+
+      {/* ===== Karaoke mode: full-screen expanded lyrics ===== */}
+      {karaoke && track ? (
+        <div
+          className="fixed inset-0 z-50 flex flex-col overflow-hidden bg-[#07070a]"
+          data-no-swipe
+          role="dialog"
+          aria-modal="true"
+          aria-label="Karaoke mode"
+        >
+          <div
+            className="pointer-events-none absolute inset-0"
+            style={{
+              backgroundImage: `radial-gradient(115% 80% at 50% 0%, ${withAlpha(colorA, 0.52)} 0%, transparent 62%), radial-gradient(100% 75% at 50% 100%, ${withAlpha(colorB, 0.4)} 0%, transparent 65%)`,
+            }}
+            aria-hidden="true"
+          />
+          <div className="relative z-10 flex flex-shrink-0 flex-col items-center px-6 pt-[max(env(safe-area-inset-top),20px)] text-center">
+            <p className="max-w-xl truncate text-sm font-bold text-white/90">{track.title}</p>
+            <p className="mt-0.5 max-w-xl truncate text-xs font-semibold text-white/45">
+              {track.artist}
+              {track.album && track.album !== 'Unknown Album' ? ` \u00b7 ${track.album}` : ''}
+            </p>
+          </div>
+
+          <div className="relative z-10 flex min-h-0 flex-1 flex-col items-center justify-center px-6 py-6 text-center">
+            {karaokeLyrics.length > 0 ? (
+              <>
+                <p className="mb-6 min-h-[1.6em] max-w-3xl text-xl font-bold leading-snug text-white/25 sm:text-2xl">
+                  {karaokePrev}
+                </p>
+                <p className="max-w-4xl text-3xl font-extrabold leading-tight tracking-tight text-white sm:text-5xl">
+                  {karaokeActive}
+                </p>
+                <p className="mt-6 min-h-[1.6em] max-w-3xl text-xl font-bold leading-snug text-white/25 sm:text-2xl">
+                  {karaokeNext}
+                </p>
+              </>
+            ) : (
+              <p className="scroll-area max-h-full max-w-2xl overflow-y-auto whitespace-pre-line text-2xl font-bold leading-relaxed text-white/80 sm:text-3xl">
+                {lyrics?.text || 'No synced lyrics for this track yet.'}
+              </p>
+            )}
+          </div>
+
+          {/* Floating mini play/pause + close bar */}
+          <div className="relative z-10 flex justify-center pb-[max(env(safe-area-inset-bottom),22px)]">
+            <div className="flex items-center gap-3 rounded-full border border-white/10 bg-black/55 px-3 py-2 shadow-2xl backdrop-blur-2xl">
+              <span className="tabular-nums min-w-[44px] text-right text-[11px] font-semibold text-white/55">
+                {formatTime(player.currentTime)}
+              </span>
+              <button
+                type="button"
+                onClick={togglePlay}
+                aria-label={player.isPlaying ? 'Pause' : 'Play'}
+                className="flex h-12 w-12 flex-shrink-0 items-center justify-center rounded-full bg-[var(--accent)] text-[var(--accent-contrast)] shadow-xl transition-transform hover:scale-105 active:scale-95"
+              >
+                {player.isPlaying ? (
+                  <Pause size={20} fill="currentColor" />
+                ) : (
+                  <Play size={20} fill="currentColor" className="translate-x-[2px]" />
+                )}
+              </button>
+              <span className="tabular-nums min-w-[44px] text-[11px] font-semibold text-white/55">
+                {duration > 0 ? formatTime(duration) : '--:--'}
+              </span>
+              <span className="h-6 w-px bg-white/10" aria-hidden="true" />
+              <IconButton label="Close karaoke mode" onClick={() => setKaraoke(false)}>
+                <ChevronDown size={19} />
+              </IconButton>
             </div>
           </div>
         </div>

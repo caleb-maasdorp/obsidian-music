@@ -1,7 +1,7 @@
 /**
  * 9:16 story Share Card rendered on an HTML5 <canvas> (1080x1920).
- * Uses the album cover, the palette extracted from the artwork, a glass
- * gradient backdrop and a subtle deterministic waveform. No external deps.
+ * Completely unbranded: album artwork, dynamic color gradient, song title,
+ * artist name and a subtle deterministic waveform only. No external deps.
  */
 
 import { proxyUrl } from '../api/base';
@@ -14,7 +14,7 @@ export interface StoryCardData {
   coverArt?: string;
 }
 
-function roundRectPath(
+export function roundRectPath(
   ctx: CanvasRenderingContext2D,
   x: number,
   y: number,
@@ -32,7 +32,7 @@ function roundRectPath(
   ctx.closePath();
 }
 
-function loadImage(src: string | undefined): Promise<HTMLImageElement | null> {
+export function loadImage(src: string | undefined): Promise<HTMLImageElement | null> {
   if (!src) return Promise.resolve(null);
   return new Promise((resolve) => {
     const image = new Image();
@@ -54,7 +54,7 @@ function loadImage(src: string | undefined): Promise<HTMLImageElement | null> {
   });
 }
 
-function wrapLines(
+export function wrapLines(
   ctx: CanvasRenderingContext2D,
   text: string,
   maxWidth: number,
@@ -89,7 +89,7 @@ function wrapLines(
   return lines;
 }
 
-function fitText(ctx: CanvasRenderingContext2D, text: string, maxWidth: number): string {
+export function fitText(ctx: CanvasRenderingContext2D, text: string, maxWidth: number): string {
   if (ctx.measureText(text).width <= maxWidth) return text;
   let trimmed = text;
   while (trimmed.length > 1 && ctx.measureText(`${trimmed}...`).width > maxWidth) {
@@ -98,7 +98,7 @@ function fitText(ctx: CanvasRenderingContext2D, text: string, maxWidth: number):
   return `${trimmed.replace(/\s+$/, '')}...`;
 }
 
-function seededWave(seed: string, count: number): number[] {
+export function seededWave(seed: string, count: number): number[] {
   let hash = 2166136261;
   for (let index = 0; index < seed.length; index += 1) {
     hash ^= seed.charCodeAt(index);
@@ -114,7 +114,7 @@ function seededWave(seed: string, count: number): number[] {
   return bars;
 }
 
-function drawOrb(
+export function drawOrb(
   ctx: CanvasRenderingContext2D,
   x: number,
   y: number,
@@ -185,17 +185,6 @@ export async function renderStoryCard(
   ctx.stroke();
   ctx.restore();
 
-  // Top brand row.
-  ctx.textAlign = 'left';
-  ctx.textBaseline = 'middle';
-  ctx.fillStyle = 'rgba(245, 245, 247, 0.92)';
-  ctx.font = '800 32px Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
-  ctx.fillText('8SPINE', 108, 142);
-  ctx.textAlign = 'right';
-  ctx.fillStyle = 'rgba(245, 245, 247, 0.5)';
-  ctx.font = '700 22px Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
-  ctx.fillText('OBSIDIAN MUSIC', W - 108, 142);
-
   // Cover artwork with color-matched glow.
   const coverSize = 744;
   const coverX = (W - coverSize) / 2;
@@ -223,10 +212,22 @@ export async function renderStoryCard(
     coverGradient.addColorStop(1, colorC);
     ctx.fillStyle = coverGradient;
     ctx.fillRect(coverX, coverY, coverSize, coverSize);
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.9)';
-    ctx.textAlign = 'center';
-    ctx.font = '800 64px Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
-    ctx.fillText('8SPINE', W / 2, coverY + coverSize / 2);
+    // Generic vinyl-disc placeholder (no text or branding).
+    const discX = coverX + coverSize / 2;
+    const discY = coverY + coverSize / 2;
+    ctx.fillStyle = 'rgba(9, 9, 11, 0.45)';
+    ctx.beginPath();
+    ctx.arc(discX, discY, coverSize * 0.3, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.35)';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.arc(discX, discY, coverSize * 0.3, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.85)';
+    ctx.beginPath();
+    ctx.arc(discX, discY, coverSize * 0.055, 0, Math.PI * 2);
+    ctx.fill();
   }
   ctx.restore();
 
@@ -254,13 +255,6 @@ export async function renderStoryCard(
   ctx.fillStyle = 'rgba(245, 245, 247, 0.72)';
   ctx.fillText(fitText(ctx, data.artist || 'Unknown Artist', textWidth), W / 2, cursorY + 10);
 
-  const albumLine = [data.album, data.year ? String(data.year) : ''].filter(Boolean).join(' - ');
-  if (albumLine) {
-    ctx.font = '500 26px Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
-    ctx.fillStyle = 'rgba(245, 245, 247, 0.42)';
-    ctx.fillText(fitText(ctx, albumLine, textWidth), W / 2, cursorY + 62);
-  }
-
   // Subtle waveform across the lower card.
   const bars = seededWave(`${data.artist}|${data.title}`, 44);
   const barWidth = 9;
@@ -283,13 +277,4 @@ export async function renderStoryCard(
     ctx.fill();
   });
   ctx.restore();
-
-  // Footer.
-  ctx.textAlign = 'left';
-  ctx.font = '700 23px Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
-  ctx.fillStyle = 'rgba(245, 245, 247, 0.48)';
-  ctx.fillText('NOW PLAYING', 108, 1790);
-  ctx.textAlign = 'right';
-  ctx.fillStyle = 'rgba(245, 245, 247, 0.68)';
-  ctx.fillText('8SPINE', W - 108, 1790);
 }

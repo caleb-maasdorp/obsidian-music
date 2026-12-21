@@ -5,7 +5,7 @@ import {
   Download,
   Heart,
   ListPlus,
-  MoreVertical,
+  MoreHorizontal,
   Pause,
   Play,
   Plus,
@@ -59,8 +59,10 @@ export function TrackRow({
 
   const [menuOpen, setMenuOpen] = useState(false);
   const [mobileMoreOpen, setMobileMoreOpen] = useState(false);
+  const [mobilePlaylistOpen, setMobilePlaylistOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement | null>(null);
   const mobileMoreRef = useRef<HTMLDivElement | null>(null);
+  const mobileClusterRef = useRef<HTMLDivElement | null>(null);
 
   const isCurrent = currentTrack?.id === track.id;
   const playingThis = isCurrent && isPlaying;
@@ -72,16 +74,12 @@ export function TrackRow({
   useEffect(() => {
     if (!menuOpen && !mobileMoreOpen) return;
     const handleClose = (event: PointerEvent) => {
-      if (menuRef.current && !menuRef.current.contains(event.target as Node)) {
-        if (mobileMoreRef.current && !mobileMoreRef.current.contains(event.target as Node)) {
-          setMenuOpen(false);
-          setMobileMoreOpen(false);
-        } else {
-          setMenuOpen(false);
-        }
-      } else if (mobileMoreRef.current && !mobileMoreRef.current.contains(event.target as Node)) {
-        setMobileMoreOpen(false);
-      }
+      const target = event.target as Node;
+      const inMenu = menuRef.current?.contains(target) ?? false;
+      const inMobile =
+        (mobileMoreRef.current?.contains(target) ?? false) || (mobileClusterRef.current?.contains(target) ?? false);
+      if (!inMenu) setMenuOpen(false);
+      if (!inMobile) setMobileMoreOpen(false);
     };
     const onKey = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
@@ -164,7 +162,7 @@ export function TrackRow({
       <button
         type="button"
         onClick={() => playTrack(track, context)}
-        className="relative min-w-0 flex-1 text-left"
+        className="relative min-w-0 flex-1 pr-2 text-left"
       >
         <span
           className={cx(
@@ -203,13 +201,13 @@ export function TrackRow({
         {track.duration > 0 ? formatTime(track.duration) : '--:--'}
       </span>
 
-      <div className="flex flex-shrink-0 items-center gap-0.5">
+      {/* Desktop / tablet actions (sm+): full inline cluster */}
+      <div className="hidden flex-shrink-0 items-center gap-0.5 sm:flex">
         <IconButton
           label={liked ? 'Remove from Liked' : 'Add to Liked'}
           small
           active={liked}
           onClick={() => toggleLike(track.id)}
-          className="hidden sm:inline-flex"
         >
           <Heart size={15} fill={liked ? 'currentColor' : 'none'} />
         </IconButton>
@@ -285,103 +283,161 @@ export function TrackRow({
           </div>
         ) : null}
 
-        <IconButton
-          label={liked ? 'Remove from Liked' : 'Add to Liked'}
-          small
-          active={liked}
-          onClick={() => toggleLike(track.id)}
-          className="sm:hidden"
-        >
-          <Heart size={15} fill={liked ? 'currentColor' : 'none'} />
-        </IconButton>
-
-        {/* Mobile: More Actions button (⋮) - opens popover menu */}
-        <div className="relative sm:hidden" ref={mobileMoreRef}>
-          <IconButton
-            label="More actions"
-            small
-            active={mobileMoreOpen}
-            onClick={() => setMobileMoreOpen((open) => !open)}
-          >
-            <MoreVertical size={15} />
-          </IconButton>
-          {mobileMoreOpen ? (
-            <div className="absolute right-0 top-9 z-30 w-48 rounded-2xl border border-[var(--border-strong)] bg-[var(--surface-solid)] p-1.5 shadow-2xl">
-              <p className="px-2.5 pb-1 pt-1.5 text-[10px] font-semibold uppercase tracking-wider text-[var(--text-faint)]">
-                More actions
-              </p>
-              <div className="flex flex-col gap-1">
-                {!offline ? (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setMobileMoreOpen(false);
-                      void cache(track);
-                    }}
-                    className="flex items-center gap-2 rounded-xl px-2.5 py-1.5 text-left text-xs font-medium text-[var(--text)] transition-colors hover:bg-[var(--surface-3)]"
-                  >
-                    {caching ? (
-                      <CloudDownload size={14} className="animate-pulse" />
-                    ) : (
-                      <CloudDownload size={14} />
-                    )}
-                    Save for offline
-                  </button>
-                ) : null}
-                <button
-                  type="button"
-                  onClick={() => {
-                    setMobileMoreOpen(false);
-                    void download(track);
-                  }}
-                  disabled={downloading}
-                  className="flex items-center gap-2 rounded-xl px-2.5 py-1.5 text-left text-xs font-medium text-[var(--text)] transition-colors hover:bg-[var(--surface-3)]"
-                >
-                  {downloading ? (
-                    <Download size={14} className="animate-pulse" />
-                  ) : (
-                    <Download size={14} />
-                  )}
-                  Download MP3
-                </button>
-                {playlists.length > 0 ? (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setMobileMoreOpen(false);
-                      // Reuse the desktop playlist menu on mobile too by opening it
-                      setMenuOpen(true);
-                    }}
-                    className="flex w-full items-center gap-2 rounded-xl px-2.5 py-1.5 text-left text-xs font-medium text-[var(--text)] transition-colors hover:bg-[var(--surface-3)]"
-                  >
-                    <ListPlus size={14} />
-                    Add to playlist
-                  </button>
-                ) : null}
-                {onRemove ? (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setMobileMoreOpen(false);
-                      onRemove();
-                    }}
-                    className="flex items-center gap-2 rounded-xl px-2.5 py-1.5 text-left text-xs font-medium text-[var(--text)] transition-colors hover:bg-[var(--surface-3)]"
-                  >
-                    <Trash2 size={14} />
-                    Remove
-                  </button>
-                ) : null}
-              </div>
-            </div>
-          ) : null}
-        </div>
-
         {onRemove ? (
           <IconButton label={removeLabel} small onClick={onRemove}>
             <RemoveIcon size={15} />
           </IconButton>
         ) : null}
       </div>
+
+      {/* Mobile actions (< sm): heart + ••• only */}
+      <div ref={mobileClusterRef} className="flex flex-shrink-0 items-center gap-0.5 sm:hidden">
+        <IconButton
+          label={liked ? 'Remove from Liked' : 'Add to Liked'}
+          small
+          active={liked}
+          onClick={() => toggleLike(track.id)}
+        >
+          <Heart size={16} fill={liked ? 'currentColor' : 'none'} />
+        </IconButton>
+        <IconButton
+          label="More actions"
+          small
+          active={mobileMoreOpen}
+          onClick={() => {
+            setMobileMoreOpen((open) => !open);
+            setMobilePlaylistOpen(false);
+          }}
+        >
+          <MoreHorizontal size={17} />
+        </IconButton>
+      </div>
+
+      {/* Mobile bottom action sheet */}
+      {mobileMoreOpen ? (
+        <div
+          className="fixed inset-0 z-50 flex items-end justify-center bg-black/60 backdrop-blur-sm sm:hidden"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Track actions"
+          onClick={() => setMobileMoreOpen(false)}
+        >
+          <div
+            ref={mobileMoreRef}
+            className="w-full max-w-lg rounded-t-3xl border border-white/10 bg-[#101013] p-3 pb-[max(env(safe-area-inset-bottom),16px)] shadow-[0_-24px_70px_rgba(0,0,0,0.7)]"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <div className="mb-2 flex items-center gap-3 px-2 pt-1">
+              <Cover src={track.coverArt} alt={track.album || track.title} rounded="rounded-lg" className="h-10 w-10" />
+              <div className="min-w-0 flex-1">
+                <p className="truncate text-sm font-bold">{track.title}</p>
+                <p className="truncate text-xs text-[var(--text-muted)]">{track.artist}</p>
+              </div>
+              <IconButton label="Close actions" small onClick={() => setMobileMoreOpen(false)}>
+                <X size={16} />
+              </IconButton>
+            </div>
+
+            <div className="flex flex-col gap-0.5">
+              {!offline ? (
+                <button
+                  type="button"
+                  disabled={caching}
+                  onClick={() => {
+                    void cache(track);
+                  }}
+                  className="flex items-center gap-2.5 rounded-xl px-3 py-2.5 text-left text-sm font-semibold text-[var(--text)] transition-colors hover:bg-white/5 disabled:opacity-40"
+                >
+                  <CloudDownload size={16} className={caching ? 'animate-pulse' : undefined} />
+                  Save Offline
+                </button>
+              ) : (
+                <span className="flex items-center gap-2.5 rounded-xl px-3 py-2.5 text-sm font-semibold text-[var(--text-muted)]">
+                  <Check size={16} /> Saved Offline
+                </span>
+              )}
+              <button
+                type="button"
+                disabled={downloading}
+                onClick={() => {
+                  void download(track);
+                }}
+                className="flex items-center gap-2.5 rounded-xl px-3 py-2.5 text-left text-sm font-semibold text-[var(--text)] transition-colors hover:bg-white/5 disabled:opacity-40"
+              >
+                <Download size={16} className={downloading ? 'animate-pulse' : undefined} />
+                Download MP3
+              </button>
+              {playlists.length > 0 ? (
+                <>
+                  <button
+                    type="button"
+                    aria-expanded={mobilePlaylistOpen}
+                    onClick={() => setMobilePlaylistOpen((open) => !open)}
+                    className="flex items-center gap-2.5 rounded-xl px-3 py-2.5 text-left text-sm font-semibold text-[var(--text)] transition-colors hover:bg-white/5"
+                  >
+                    <ListPlus size={16} />
+                    Add to Playlist
+                    <Plus
+                      size={13}
+                      className={cx(
+                        'ml-auto text-[var(--text-faint)] transition-transform',
+                        mobilePlaylistOpen && 'rotate-45',
+                      )}
+                    />
+                  </button>
+                  {mobilePlaylistOpen ? (
+                    <div className="scroll-area ml-2 flex max-h-44 flex-col gap-0.5 overflow-y-auto rounded-xl border border-white/10 bg-black/25 p-1">
+                      {playlists.map((playlist) => {
+                        const included = playlist.trackIds.includes(track.id);
+                        return (
+                          <button
+                            key={playlist.id}
+                            type="button"
+                            onClick={() => {
+                              addToPlaylist(playlist.id);
+                              setMobileMoreOpen(false);
+                              setMobilePlaylistOpen(false);
+                            }}
+                            className="flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-medium text-[var(--text)] transition-colors hover:bg-white/5"
+                          >
+                            <span className="truncate">{playlist.title}</span>
+                            {included ? (
+                              <Check size={13} className="flex-shrink-0 text-[var(--accent)]" />
+                            ) : (
+                              <Plus size={13} className="flex-shrink-0 text-[var(--text-faint)]" />
+                            )}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  ) : null}
+                </>
+              ) : null}
+              {onRemove ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileMoreOpen(false);
+                    onRemove();
+                  }}
+                  className="flex items-center gap-2.5 rounded-xl px-3 py-2.5 text-left text-sm font-semibold text-red-300 transition-colors hover:bg-red-500/10"
+                >
+                  <RemoveIcon size={16} />
+                  {removeLabel}
+                </button>
+              ) : null}
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setMobileMoreOpen(false)}
+              className="mt-2 w-full rounded-xl border border-white/10 px-3 py-2.5 text-sm font-semibold text-[var(--text-muted)] transition-colors hover:bg-white/5"
+            >
+              Cancel
+            </button>
+          </div>
+        </div>
+      ) : null}
     </div>
   );
 }
