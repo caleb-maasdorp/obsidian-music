@@ -31,6 +31,7 @@ import {
   searchSoundCloud,
   soundCloudPicks,
   resolveSoundCloudStream,
+  probeSoundCloudStream,
   fetchSoundCloudAudio,
   upgradeArtwork,
 } from './lib/soundcloud.ts';
@@ -957,11 +958,163 @@ app.get('/api/discover/album', async (req: Request, res: Response) => {
   }
 });
 
-/** Resolves catalog metadata (artist + title) to a playable SoundCloud / Audiomack stream track. */
+/** Noise / edit titles excluded from fallback candidates unless explicitly requested. */
+const NOISE_TITLE_PATTERN = /\b(type\s*beat|free\s*beat|instrumental|slowed|reverb|sped\s*up)\b/i;
+
+/** Probes the upstream media URL of a candidate so dead / preview-only streams are skipped. */
+async function verifyStreamCandidate(track: ClientTrack, override: string): Promise<boolean> {
+  const sourceId = track.sourceId || track.id.replace(/^[^:]+:/, '');
+  if (!sourceId) return false;
+  if (track.source === 'soundcloud') {
+    return probeSoundCloudStream(sourceId, override);
+  }
+  if (track.source === 'audiomack') {
+    try {
+      const stream = await resolveAudiomackStream(sourceId);
+      const response = await fetch(stream.url, {
+        headers: { 'User-Agent': USER_AGENT, Accept: '*/*', Referer: 'https://audiomack.com/', Range: 'bytes=0-65535' },
+        redirect: 'follow',
+        signal: AbortSignal.timeout(15000),
+      });
+      return response.ok || response.status === 206;
+    } catch {
+      return false;
+    }
+  }
+  if (track.source === 'youtube') {
+    try {
+      const stream = await resolveAudioStream(sourceId);
+      const response = await fetch(stream.url, {
+        headers: { 'User-Agent': USER_AGENT, Range: 'bytes=0-65535' },
+        redirect: 'follow',
+        signal: AbortSignal.timeout(15000),
+      });
+      return response.ok || response.status === 206;
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}
+
+/**
+ * Multi-source fallback stream resolver for catalog metadata (iTunes artist /
+ * album pages, Spotify CSV imports): searches SoundCloud, Audiomack and
+ * YouTube audio in priority order, scores candidates by title / artist /
+ * album / duration match, filters generic edits, then live-verifies the
+ * chosen stream - a Go+ 30s preview or a dead stream automatically falls
+ * through to the next candidate until a working full-length URL wins.
+ */
+async function resolveMultiSourceStream(params: {
+  artist: string;
+  title: string;
+  album?: string;
+  duration?: number;
+  excludeSource?: string;
+  override: string;
+}): Promise<{ track: ClientTrack | null; score: number }> {
+  const { artist, title, album, duration, excludeSource, override } = params;
+  const query = `${artist} ${title}`.trim();
+  const wantedTitle = normalizeText(title);
+  const wantedArtist = normalizeText(artist);
+  const wantedAlbum = normalizeText(album || '');
+  const wantedDuration = Number(duration) || 0;
+  const asksNoise = NOISE_TITLE_PATTERN.test(query);
+
+  const searchResults = await Promise.allSettled([
+    excludeSource === 'soundcloud'
+      ? Promise.resolve(null)
+      : searchSoundCloud(query, 1, 8, override),
+    excludeSource === 'audiomack'
+      ? Promise.resolve(null)
+      : searchAudiomack(query, 1, 8),
+    excludeSource === 'youtube'
+      ? Promise.resolve(null)
+      : searchYouTube(`${artist} ${title}`, 8).then((tracks) => ({ tracks })),
+  ]);
+
+  const candidates: Array<{ track: ClientTrack; score: number }> = [];
+  const durationDelta = (trackDuration: number): number => {
+    if (wantedDuration <= 90 || trackDuration <= 0) return 0;
+    const ratio = trackDuration / wantedDuration;
+    if (ratio >= 0.75 && ratio <= 1.4) return 3; // full-length match
+    if (ratio >= 0.4) return -1; // noticeably shorter (edit / version)
+    return -4; // almost certainly a 30s preview or unrelated clip
+  };
+
+  const considerCatalog = (tracks: ClientTrack[], bonus: number) => {
+    for (const track of tracks) {
+      if (!track.audioUrl) continue;
+      const ct = normalizeText(track.title);
+      const ca = normalizeText(track.artist);
+      const titleExact = ct === wantedTitle;
+      const titleMatches = titleExact || ct.includes(wantedTitle) || wantedTitle.includes(ct);
+      if (!titleMatches) continue;
+      if (!asksNoise && NOISE_TITLE_PATTERN.test(track.title)) continue;
+      let score = (titleExact ? 5 : 2.5) + bonus;
+      const artistMatches = ca === wantedArtist || ca.includes(wantedArtist) || wantedArtist.includes(ca);
+      if (artistMatches) score += 4;
+      else if (ca && wantedArtist && (ca.includes(wantedArtist) || wantedArtist.includes(ca))) score += 2;
+      if (wantedAlbum && normalizeText(track.album).includes(wantedAlbum)) score += 1;
+      if (/\b(official|audio|lyrics)\b/i.test(track.title)) score += 0.3;
+      score += durationDelta(track.duration || 0);
+      candidates.push({ track, score });
+    }
+  };
+
+  const considerYouTube = (tracks: ClientTrack[]) => {
+    for (const track of tracks) {
+      if (!track.audioUrl) continue;
+      const ct = normalizeText(track.title);
+      const ca = normalizeText(track.artist);
+      const combined = `${ct} ${ca}`;
+      // YouTube titles usually read "Artist - Song (Official Video)".
+      const titleContained = ct.includes(wantedTitle) || (wantedTitle.includes(ct) && ca.includes(wantedArtist));
+      if (!titleContained) continue;
+      if (!asksNoise && NOISE_TITLE_PATTERN.test(track.title)) continue;
+      let score = ct.includes(wantedTitle) ? 3 : 4.5;
+      if (ca.includes(wantedArtist) || wantedArtist.includes(ca)) score += 4;
+      else score += 1; // the artist is typically part of the video title
+      if (/\b(official|audio|lyric|music video)\b/i.test(track.title)) score += 0.5;
+      score += durationDelta(track.duration || 0);
+      candidates.push({ track, score });
+    }
+  };
+
+  const sc = searchResults[0];
+  if (sc.status === 'fulfilled' && sc.value) considerCatalog(sc.value.tracks, 0.3);
+  const am = searchResults[1];
+  if (am.status === 'fulfilled' && am.value) considerCatalog(am.value.tracks, 0.1);
+  const yt = searchResults[2];
+  if (yt.status === 'fulfilled' && yt.value) considerYouTube(yt.value.tracks);
+
+  candidates.sort((a, b) => b.score - a.score);
+
+  // Verify streams in rank order on a bounded budget; the first candidate whose
+  // media URL actually responds wins. Anything below the threshold is a miss.
+  const PROBE_BUDGET_MS = 12000;
+  const deadline = Date.now() + PROBE_BUDGET_MS;
+  let verified: { track: ClientTrack; score: number } | null = null;
+  for (let index = 0; index < Math.min(candidates.length, 4); index += 1) {
+    const candidate = candidates[index];
+    if (!candidate || candidate.score < 2.5) break;
+    if (Date.now() > deadline) break;
+    const ok = await verifyStreamCandidate(candidate.track, override);
+    if (ok) {
+      verified = candidate;
+      break;
+    }
+  }
+  return { track: verified ? verified.track : null, score: verified ? verified.score : candidates[0]?.score ?? 0 };
+}
+
+/** Resolves catalog metadata (artist + title) to a playable SoundCloud / Audiomack / YouTube stream. */
 app.get('/api/stream/resolve', async (req: Request, res: Response) => {
   const artist = queryString(req.query.artist);
   const title = queryString(req.query.title);
   const album = queryString(req.query.album);
+  const duration = Number(queryString(req.query.duration)) || 0;
+  const excludeSource = queryString(req.query.excludeSource).toLowerCase();
 
   // Fast path: known source + id → build the playable stream URL directly.
   const source = queryString(req.query.source).toLowerCase();
@@ -1007,43 +1160,21 @@ app.get('/api/stream/resolve', async (req: Request, res: Response) => {
     res.status(400).json({ error: 'Both artist and title are required' });
     return;
   }
-  const query = `${artist} ${title}`.trim();
   try {
-    const [scResult, amResult] = await Promise.allSettled([
-      searchSoundCloud(query, 1, 8, soundCloudOverride(req)),
-      searchAudiomack(query, 1, 8),
-    ]);
-    const wantedTitle = normalizeText(title);
-    const wantedArtist = normalizeText(artist);
-    const wantedAlbum = normalizeText(album);
-    const candidates: Array<{ track: ClientTrack; score: number }> = [];
-    const consider = (tracks: ClientTrack[], bonus: number) => {
-      for (const track of tracks) {
-        if (!track.audioUrl) continue;
-        const ct = normalizeText(track.title);
-        const ca = normalizeText(track.artist);
-        const titleExact = ct === wantedTitle;
-        const titleMatches = ct === wantedTitle || ct.includes(wantedTitle) || wantedTitle.includes(ct);
-        if (!titleMatches) continue;
-        let score = titleExact ? 5 : 2.5;
-        const artistMatches = ca === wantedArtist || ca.includes(wantedArtist) || wantedArtist.includes(ca);
-        if (artistMatches) score += 4;
-        else if (ca && wantedArtist && (ca.includes(wantedArtist) || wantedArtist.includes(ca))) score += 2;
-        if (wantedAlbum && normalizeText(track.album).includes(wantedAlbum)) score += 1;
-        if (/\b(official|audio|lyrics)\b/i.test(track.title)) score += 0.3;
-        candidates.push({ track, score: score + bonus });
-      }
-    };
-    if (scResult.status === 'fulfilled') consider(scResult.value.tracks, 0.3);
-    if (amResult.status === 'fulfilled') consider(amResult.value.tracks, 0.1);
-    candidates.sort((a, b) => b.score - a.score);
-    const best = candidates[0];
+    const result = await resolveMultiSourceStream({
+      artist,
+      title,
+      album,
+      duration,
+      excludeSource,
+      override: soundCloudOverride(req),
+    });
     res.setHeader('Cache-Control', 'public, max-age=300');
     res.json({
-      matched: Boolean(best && best.score >= 2.5),
-      track: best && best.score >= 2.5 ? best.track : null,
-      score: best?.score ?? 0,
-      query,
+      matched: Boolean(result.track),
+      track: result.track,
+      score: result.score,
+      query: `${artist} ${title}`.trim(),
     });
   } catch (error) {
     console.error('[stream] resolve failed:', error);

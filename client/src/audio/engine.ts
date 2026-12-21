@@ -35,6 +35,7 @@ interface LoadMeta {
   track: Track;
   usedDirect: boolean;
   triedProxyFallback: boolean;
+  triedSourceFallback: boolean;
 }
 
 let audio: HTMLAudioElement | null = null;
@@ -219,8 +220,9 @@ function applySource(src: string, crossOrigin: boolean, token: number): void {
 /**
  * Asks the API server to find a playable stream for a track that has no
  * stream URL (saved library entries, YouTube results). The server resolves
- * SoundCloud/Audiomack catalogs by id or artist + title, and serves
- * audio-only YouTube streams via /api/youtube/audio-stream.
+ * SoundCloud/Audiomack/YouTube audio in priority order by id or artist +
+ * title, verifies the stream is live, and serves audio-only YouTube
+ * streams via /api/youtube/audio-stream.
  */
 async function resolveFallbackStream(track: Track): Promise<string | null> {
   if (track.source === 'local-device') return null;
@@ -231,13 +233,41 @@ async function resolveFallbackStream(track: Track): Promise<string | null> {
   if (track.artist) params.set('artist', track.artist);
   if (track.title) params.set('title', track.title);
   if (track.album) params.set('album', track.album);
+  if (track.duration > 0) params.set('duration', String(track.duration));
   try {
     const data = await apiJson<{ matched?: boolean; track?: { audioUrl?: string; streamUrl?: string } }>(
       `/api/stream/resolve?${params.toString()}`,
-      { timeoutMs: 20000 },
+      { timeoutMs: 25000 },
     );
     const url = data.track?.audioUrl || data.track?.streamUrl;
     return data.matched && url ? url : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * One-time cross-provider retry: asks the resolver for the same song from a
+ * different source (e.g. SoundCloud failed → try Audiomack, then YouTube
+ * audio) instead of surfacing "the stream may be unavailable".
+ */
+async function resolveAltSource(track: Track, excludeSource: string): Promise<string | null> {
+  if (!track.artist || !track.title) return null;
+  const params = new URLSearchParams();
+  params.set('artist', track.artist);
+  params.set('title', track.title);
+  if (track.album) params.set('album', track.album);
+  if (track.duration > 0) params.set('duration', String(track.duration));
+  if (excludeSource) params.set('excludeSource', excludeSource);
+  try {
+    const data = await apiJson<{ matched?: boolean; track?: { audioUrl?: string; streamUrl?: string } }>(
+      `/api/stream/resolve?${params.toString()}`,
+      { timeoutMs: 25000 },
+    );
+    const url = data.track?.audioUrl || data.track?.streamUrl;
+    if (!data.matched || !url) return null;
+    if (resolveApiUrl(url) === resolveApiUrl(track.audioUrl ?? '')) return null;
+    return url;
   } catch {
     return null;
   }
@@ -251,7 +281,7 @@ async function loadTrack(track: Track, token: number): Promise<void> {
       const stored = await getAudioBlob(track.id);
       if (token !== loadToken) return;
       if (stored) {
-        lastMeta = { token, track, usedDirect: false, triedProxyFallback: false };
+        lastMeta = { token, track, usedDirect: false, triedProxyFallback: false, triedSourceFallback: false };
         applySource(URL.createObjectURL(stored.blob), false, token);
         return;
       }
@@ -278,7 +308,7 @@ async function loadTrack(track: Track, token: number): Promise<void> {
     const isSubsonic = track.source === 'subsonic' || track.source === 'navidrome';
     const isSoundCloud = track.source === 'soundcloud';
     const isAudiomack = track.source === 'audiomack';
-    lastMeta = { token, track, usedDirect: isSubsonic, triedProxyFallback: false };
+    lastMeta = { token, track, usedDirect: isSubsonic, triedProxyFallback: false, triedSourceFallback: false };
     if (isSubsonic) {
       applySource(activeAudioUrl, true, token);
     } else if (isSoundCloud || isAudiomack) {
@@ -477,6 +507,34 @@ function attachAudioEvents(element: HTMLAudioElement): void {
       element.load();
       element.volume = useStore.getState().player.muted ? 0 : useStore.getState().player.volume;
       if (useStore.getState().player.isPlaying) safePlay();
+      return;
+    }
+
+    // One-time cross-provider retry (e.g. a dead SoundCloud / Audiomack /
+    // YouTube stream falls through to the next source before giving up).
+    const isRemote = meta.track.source !== 'local-device' && !meta.track.offline;
+    if (!meta.usedDirect && !meta.triedSourceFallback && isRemote && meta.track.artist && meta.track.title) {
+      meta.triedSourceFallback = true;
+      loading = true;
+      const knownSource = ['soundcloud', 'audiomack', 'youtube'].includes(meta.track.source)
+        ? meta.track.source
+        : 'soundcloud';
+      void (async () => {
+        const altUrl = await resolveAltSource(meta.track, knownSource);
+        if (altUrl && meta.token === loadToken) {
+          meta.track = { ...meta.track, audioUrl: altUrl };
+          applySource(resolveApiUrl(altUrl), false, meta.token);
+          return;
+        }
+        if (meta.token !== loadToken) return;
+        loading = false;
+        const state = useStore.getState();
+        state.setPlaying(false);
+        if (lastNotifiedToken !== meta.token) {
+          lastNotifiedToken = meta.token;
+          state.notify(`Could not play "${meta.track.title}". The stream may be unavailable.`, 'error');
+        }
+      })();
       return;
     }
 

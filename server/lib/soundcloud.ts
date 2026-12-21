@@ -626,6 +626,37 @@ export async function resolveSoundCloudStream(trackId: string, override = ''): P
   return { type: 'file', trackId: id, filePath, mime: 'audio/mp4', ext: 'm4a', title, artist, duration, ...extra };
 }
 
+/**
+ * Fast liveness probe for a SoundCloud track id: confirms the track still has
+ * a resolvable media URL (progressive MP3/M4A or an HLS playlist) without
+ * triggering the expensive HLS stitch. Used by the multi-source fallback
+ * resolver to fall through to Audiomack / YouTube when a candidate's stream
+ * is dead or preview-only.
+ */
+export async function probeSoundCloudStream(trackId: string, override = ''): Promise<boolean> {
+  const id = String(trackId).replace(/^soundcloud:/, '').replace(/[^0-9]/g, '');
+  if (!id) return false;
+  try {
+    const remote = await resolveRemote(id, override);
+    if (remote.kind === 'progressive') {
+      const response = await fetch(remote.url, {
+        headers: { ...scMediaHeaders(), Accept: '*/*', Range: 'bytes=0-65535' },
+        redirect: 'follow',
+        signal: AbortSignal.timeout(15000),
+      });
+      return (response.ok || response.status === 206) && /audio\//i.test(response.headers.get('content-type') ?? 'audio');
+    }
+    const response = await fetch(remote.url, {
+      headers: scMediaHeaders(),
+      redirect: 'follow',
+      signal: AbortSignal.timeout(15000),
+    });
+    return response.ok;
+  } catch {
+    return false;
+  }
+}
+
 /** Resolves a public soundcloud.com track URL into a playable stream. */
 export async function resolveSoundCloudUrl(url: string, override = ''): Promise<SoundCloudStream> {
   const { data: track } = await scGetJson<ScTrack>('/resolve', { url }, override);

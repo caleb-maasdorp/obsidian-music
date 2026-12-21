@@ -94,16 +94,19 @@ export async function resolveCatalogTrack(input: CatalogTrackInput): Promise<Tra
 
   const params = new URLSearchParams({ artist: input.artist, title: input.title });
   if (input.album) params.set('album', input.album);
+  if (input.duration && input.duration > 0) params.set('duration', String(input.duration));
   const data = await apiJson<ResolveResponse>(`/api/stream/resolve?${params.toString()}`, {
     timeoutMs: 30000,
   });
   const raw = data.track;
   if (!raw || !raw.audioUrl) return null;
 
-  const source = raw.source === 'audiomack' ? 'audiomack' : 'soundcloud';
+  const source: Track['source'] =
+    raw.source === 'audiomack' ? 'audiomack' : raw.source === 'youtube' ? 'youtube' : 'soundcloud';
   const sourceId = raw.sourceId || String(raw.id || '').replace(/^[a-z-]+:/, '');
   const rawId = raw.id && raw.id.includes(':') ? raw.id : `${source}:${sourceId}`;
-  const fallbackAlbum = source === 'audiomack' ? 'Audiomack' : 'SoundCloud Underground';
+  const fallbackAlbum =
+    source === 'audiomack' ? 'Audiomack' : source === 'youtube' ? 'YouTube' : 'SoundCloud Underground';
 
   return {
     id: rawId,
