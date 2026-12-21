@@ -155,19 +155,14 @@ export function LibraryView() {
       className="relative"
     >
       {/* === Gradient Hero Banner === */}
-      <div className="bg-gradient-to-b from-indigo-700/70 via-purple-950/35 to-transparent -mx-6 -mt-6 px-6 pt-8 pb-6">
-        <div className="relative">
-          <div className="w-28 h-28 sm:w-36 sm:h-36 rounded-xl shadow-2xl bg-indigo-500/20 border border-indigo-500/50 flex items-center justify-center mb-4">
+      <div className="bg-gradient-to-b from-indigo-700/70 via-purple-950/35 to-transparent flex flex-col sm:flex-row items-start sm:items-end gap-5 -mx-6 -mt-6 px-6 pt-8 pb-6">
+        <div className="relative flex-0">
+          <div className="w-28 h-28 sm:w-36 sm:h-36 rounded-xl shadow-2xl bg-indigo-500/20 border border-indigo-500/50 flex items-center justify-center">
             <Heart size={28} className="text-ind-400" />
           </div>
           <h1 className="text-3xl font-bold tracking-tight sm:text-xl">Your Library</h1>
-          <p className="mt-2 text-[var(--text-muted)]">1,234 tracks · Local files and cached catalog</p>
-          <div className="mt-4 flex items-center gap-2">
-            <span className="chip chip-primary filter-chip all active">All</span>
-            <span className="chip chip-primary filter-chip liked">Liked</span>
-            <span className="chip chip-primary filter-chip offline">Offline</span>
-          </div>
         </div>
+        <p className="mt-0 sm:mt-0 text-[var(--text-muted)]">${library.length} tracks · ${offlineCount} saved offline</p>
       </div>
 
       {importing ? (
@@ -307,7 +302,7 @@ export function LibraryView() {
             </SectionCard>
           ) : (
             <SectionCard className="p-2 sm:p-3">
-              <div className="stagger-list flex flex-row gap-4">
+              <div className="stagger-list flex flex-col gap-1 w-full">
                 {filtered.map((track, index) => (
                   <TrackRow
                     key={track.id}
