@@ -61,7 +61,7 @@ export function App() {
     <div className="flex flex-1 w-full min-w-0 h-full overflow-hidden">
       <Sidebar />
 
-      <main className="flex-1 min-w-0 w-full h-full overflow-y-auto px-6">
+      <main className="flex-1 min-w-0 w-full h-full overflow-y-auto">
         <TopBar online={online} />
         <div
           key={

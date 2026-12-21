@@ -55,6 +55,8 @@ export function TrackRow({
   const notify = useStore((state) => state.notify);
   const openArtistPage = useStore((state) => state.openArtistPage);
   const openAlbumPage = useStore((state) => state.openAlbumPage);
+  const addToQueue = useStore((state) => state.addToQueue);
+  const playNext = useStore((state) => state.playNext);
 
   const { busyId: downloadBusyId, download } = useDownloadTrack();
   const { busyId: cacheBusyId, cache } = useOfflineCacheTrack();
@@ -298,9 +300,25 @@ export function TrackRow({
             <RemoveIcon size={15} />
           </IconButton>
         ) : null}
-      </div>
+      <IconButton
+        label="Play Next"
+        small
+        onClick={() => playNext(track)}
+        className="sm:inline-flex"
+      >
+        <Zap size={15} />
+      </IconButton>
+      <IconButton
+        label="Add to Queue"
+        small
+        onClick={() => addToQueue(track)}
+        className="sm:inline-flex"
+      >
+        <Plus size={15} />
+      </IconButton>
+    </div>
 
-      {/* Mobile actions (< sm): heart + ••• only */}
+    {/* Mobile actions (< sm): heart + ••• only */}
       <div ref={mobileClusterRef} className="flex flex-shrink-0 items-center gap-0.5 sm:hidden">
         <IconButton
           label={liked ? 'Remove from Liked' : 'Add to Liked'}

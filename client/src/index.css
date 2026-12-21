@@ -524,14 +524,16 @@ textarea.input {
   }
 
   .app-sidebar {
-    width: 278px;
+    display: none;
+    width: 0px;
     z-index: 80;
     background-color: var(--surface-solid);
-    transform: translateX(-102%);
+    transform: translateX(0);
     transition: transform 0.44s cubic-bezier(0.32, 0.72, 0, 1);
   }
 
   .app-sidebar.mobile-open {
+    display: block;
     transform: translateX(0);
   }
 }

@@ -141,6 +141,9 @@ export interface AppState {
   openArtistPage: (artist: { id?: number; name: string }) => void;
   openAlbumPage: (album: { id?: number; title: string; artist: string }) => void;
   closeProfilePage: () => void;
+  contextMenu: { track: Track; x: number; y: number } | null;
+  openTrackContextMenu: (track: Track, x: number, y: number) => void;
+  closeTrackContextMenu: () => void;
   notify: (message: string, kind?: ToastMessage['kind']) => void;
   dismissToast: () => void;
 }
@@ -259,6 +262,7 @@ export const useStore = create<AppState>()(
       activeView: 'home',
       profilePage: null,
       toast: null,
+      contextMenu: null,
 
       // ===== Library actions =====
 
@@ -883,6 +887,14 @@ export const useStore = create<AppState>()(
       dismissToast: () => {
         if (toastTimer) clearTimeout(toastTimer);
         set({ toast: null });
+      },
+
+      openTrackContextMenu: (track, x, y) => {
+        set({ contextMenu: { track, x, y } });
+      },
+
+      closeTrackContextMenu: () => {
+        set({ contextMenu: null });
       },
     }),
     {

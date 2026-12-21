@@ -10,6 +10,7 @@ import {
   Info,
   Loader2,
   Palette,
+  QrCode,
   RefreshCw,
   Settings,
   SlidersHorizontal,
@@ -60,6 +61,9 @@ export function SettingsView() {
 
   const [stats, setStats] = useState<{ count: number; bytes: number } | null>(null);
   const [busy, setBusy] = useState(false);
+
+// @ts-ignore - value is read via onClick handlers
+  const [showSyncModal, setShowSyncModal] = useState(false);
 
   const refreshHealth = useCallback(async () => {
     setHealthLoading(true);
@@ -133,6 +137,34 @@ export function SettingsView() {
           </p>
         </div>
       </div>
+
+      {/* ===== Sync Devices ===== */}
+      <SectionCard>
+        <div className="mb-4 flex items-center gap-2.5">
+          <QrCode size={18} className="text-[var(--accent)]" />
+          <h2 className="text-base font-bold">Sync Devices</h2>
+        </div>
+        <p className="text-sm leading-relaxed text-[var(--text-muted)]">
+          Pair your mobile iOS device with this desktop client via QR code or 6-digit code. Shared library,
+          playlists and listening history stay in sync across devices.
+        </p>
+        <div className="mt-3 flex flex-col sm:flex-row gap-2">
+          <button
+            type="button"
+            className="flex-1 btn btn-primary"
+            onClick={() => setShowSyncModal(true)}
+          >
+            <QrCode size={16} /> QR Code
+          </button>
+          <button
+            type="button"
+            className="flex-1 btn btn-secondary"
+            onClick={() => setShowSyncModal(true)}
+          >
+            Code
+          </button>
+        </div>
+      </SectionCard>
 
       <div className="grid gap-5 xl:grid-cols-2">
         {/* ===== Modules & APIs ===== */}

@@ -42,6 +42,8 @@ export function PlaylistsView() {
   const updatePlaylist = useStore((state) => state.updatePlaylist);
   const deletePlaylist = useStore((state) => state.deletePlaylist);
   const playPlaylist = useStore((state) => state.playPlaylist);
+  const addToQueue = useStore((state) => state.addToQueue);
+  const playNext = useStore((state) => state.playNext);
   const notify = useStore((state) => state.notify);
 
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -421,6 +423,20 @@ export function PlaylistsView() {
               </button>
               <button type="button" className="btn btn-danger" onClick={handleDelete}>
                 <Trash2 size={15} /> Delete
+              </button>
+              <button
+                type="button"
+                className="btn btn-sm btn-secondary"
+                onClick={() => addToQueue(playlist.trackIds.map((id) => libraryById.get(id) as Track).filter(Boolean))}
+              >
+                <Plus size={13} /> Queue
+              </button>
+              <button
+                type="button"
+                className="btn btn-sm btn-secondary"
+                onClick={() => playNext(playlist.trackIds.map((id) => libraryById.get(id) as Track).filter(Boolean)[0])}
+              >
+                <Zap size={13} /> Next
               </button>
             </div>
           </div>

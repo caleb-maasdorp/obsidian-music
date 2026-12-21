@@ -60,6 +60,7 @@ export function Sidebar() {
           'app-sidebar glass',
           'relative',
           'shrink-0',
+          'hidden',
           'md:flex',
           mobileOpen && 'mobile-open',
           sidebarCollapsed && 'sb-mini',

@@ -61,7 +61,7 @@ export function PlayerBar() {
               className="relative h-14 w-14 flex-shrink-0 overflow-hidden rounded-xl border border-[var(--border)] shadow-lg hover:bg-white/[0.06] transition-colors duration-150 hover:-translate-y-0.5 hover:border-[var(--border-strong)] hover:shadow-xl"
               title="Open full-screen player"
             >
-              <Cover src={track.coverArt} alt={track.album || track.title} className="h-14 w-14" />
+                            <Cover src={track.coverArt} alt={track.album || track.title} className="h-14 w-14" />
             </button>
             <button
               type="button"
