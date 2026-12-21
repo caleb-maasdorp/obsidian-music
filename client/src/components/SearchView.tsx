@@ -8,6 +8,7 @@ import {
   ExternalLink,
   ListMusic,
   Loader2,
+  MoreHorizontal,
   Music2,
   Play,
   Plus,
@@ -25,7 +26,7 @@ import type { CatalogAlbum, CatalogArtist, Track } from '../types';
 import { cx, formatTime } from '../utils/format';
 import { PLACEHOLDER_COVER } from '../utils/placeholder';
 import { loadTaste, toggleFollowedArtist, takeSearchIntent } from '../utils/taste';
-import { Cover, SectionCard, SourceBadge } from './common';
+import { Cover, IconButton, SectionCard, SourceBadge } from './common';
 
 type Tab = 'tracks' | 'playlists' | 'artists' | 'albums';
 type SourceFilter = 'soundcloud' | 'audiomack' | 'youtube';
@@ -42,6 +43,9 @@ const SOURCE_FILTERS: Array<{ id: SourceFilter; label: string }> = [
   { id: 'audiomack', label: 'Audiomack' },
   { id: 'youtube', label: 'YouTube' },
 ];
+
+const menuItemClass =
+  'flex w-full items-center gap-2 rounded-xl px-2.5 py-2 text-left text-xs font-semibold text-[var(--text)] transition-colors hover:bg-white/10 disabled:opacity-40 disabled:cursor-not-allowed';
 
 const SUGGESTIONS = [
   'SA Underground',
@@ -144,8 +148,28 @@ export function SearchView() {
   const [expandedPlaylist, setExpandedPlaylist] = useState<string | null>(null);
   const [playlistTracks, setPlaylistTracks] = useState<Record<string, Track[]>>({});
   const [playlistBusy, setPlaylistBusy] = useState<string | null>(null);
+  const [openMenuId, setOpenMenuId] = useState<string | null>(null);
 
   const requestRef = useRef(0);
+  const mobileMenuRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!openMenuId) return;
+    const onDown = (event: PointerEvent) => {
+      if (mobileMenuRef.current && !mobileMenuRef.current.contains(event.target as Node)) {
+        setOpenMenuId(null);
+      }
+    };
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setOpenMenuId(null);
+    };
+    document.addEventListener('pointerdown', onDown);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('pointerdown', onDown);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [openMenuId]);
 
   const addTracks = useStore((state) => state.addTracks);
   const createPlaylist = useStore((state) => state.createPlaylist);
@@ -527,7 +551,7 @@ export function SearchView() {
                           <Play size={16} fill="currentColor" className="translate-x-[1px]" />
                         </span>
                       </button>
-                      <div className="min-w-0 flex-1">
+                      <div className="min-w-0 flex-1 pr-2">
                         <p className="truncate text-[13.5px] font-semibold">{track.title}</p>
                         <p className="mt-0.5 flex items-center gap-1.5 truncate text-xs text-[var(--text-muted)]">
                           <span className="truncate">{track.artist}</span>
@@ -539,55 +563,137 @@ export function SearchView() {
                       <span className="tabular-nums hidden w-11 flex-shrink-0 text-right text-xs text-[var(--text-muted)] sm:block">
                         {track.duration > 0 ? formatTime(track.duration) : '--:--'}
                       </span>
-                      {isYouTube ? (
-                        track.shareUrl ? (
-                          <a
-                            href={track.shareUrl}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="icon-btn icon-btn-sm hidden sm:inline-flex"
-                            title="Open on YouTube"
-                            aria-label="Open on YouTube"
-                          >
-                            <ExternalLink size={15} />
-                          </a>
-                        ) : null
-                      ) : (
-                        <>
-                          <button
-                            type="button"
-                            className="icon-btn icon-btn-sm hidden lg:inline-flex"
-                            onClick={() => previewDrop(track, tracks)}
-                            title="Preview Drop (15s from 30%)"
-                            aria-label="Preview Drop"
-                          >
-                            <Zap size={15} />
-                          </button>
-                          <button
-                            type="button"
-                            className="icon-btn icon-btn-sm hidden md:inline-flex"
-                            disabled={downloading}
-                            onClick={() => void download(track)}
-                            title="Download audio file"
-                            aria-label="Download audio file"
-                          >
-                            {downloading ? <Loader2 size={15} className="animate-spin" /> : <Download size={15} />}
-                          </button>
-                          <button
-                            type="button"
-                            className="icon-btn icon-btn-sm hidden sm:inline-flex"
-                            disabled={caching}
-                            onClick={() => void cache(track)}
-                            title="Save for offline playback"
-                            aria-label="Save for offline playback"
-                          >
-                            {caching ? <Loader2 size={15} className="animate-spin" /> : <CloudDownload size={15} />}
-                          </button>
-                        </>
-                      )}
+
+                      {/* Desktop inline secondary actions (sm+) */}
+                      <div className="hidden flex-shrink-0 items-center gap-0.5 sm:flex">
+                        {isYouTube ? (
+                          track.shareUrl ? (
+                            <a
+                              href={track.shareUrl}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="icon-btn icon-btn-sm"
+                              title="Open on YouTube"
+                              aria-label="Open on YouTube"
+                            >
+                              <ExternalLink size={15} />
+                            </a>
+                          ) : null
+                        ) : (
+                          <>
+                            <button
+                              type="button"
+                              className="icon-btn icon-btn-sm"
+                              onClick={() => previewDrop(track, tracks)}
+                              title="Preview Drop (15s from 30%)"
+                              aria-label="Preview Drop"
+                            >
+                              <Zap size={15} />
+                            </button>
+                            <button
+                              type="button"
+                              className="icon-btn icon-btn-sm"
+                              disabled={downloading}
+                              onClick={() => void download(track)}
+                              title="Download audio file"
+                              aria-label="Download audio file"
+                            >
+                              {downloading ? <Loader2 size={15} className="animate-spin" /> : <Download size={15} />}
+                            </button>
+                            <button
+                              type="button"
+                              className="icon-btn icon-btn-sm"
+                              disabled={caching}
+                              onClick={() => void cache(track)}
+                              title="Save for offline playback"
+                              aria-label="Save for offline playback"
+                            >
+                              {caching ? <Loader2 size={15} className="animate-spin" /> : <CloudDownload size={15} />}
+                            </button>
+                          </>
+                        )}
+                      </div>
+
+                      {/* Mobile: compact ••• popover for secondary actions */}
+                      <div
+                        className="relative flex flex-shrink-0 sm:hidden"
+                        ref={openMenuId === track.id ? mobileMenuRef : undefined}
+                      >
+                        <IconButton
+                          label="More actions"
+                          small
+                          active={openMenuId === track.id}
+                          onClick={() => setOpenMenuId((current) => (current === track.id ? null : track.id))}
+                        >
+                          <MoreHorizontal size={16} />
+                        </IconButton>
+                        {openMenuId === track.id ? (
+                          <div className="absolute right-0 top-full z-30 mt-1 w-48 rounded-2xl border border-white/10 bg-black/55 p-1.5 shadow-2xl backdrop-blur-2xl">
+                            {isYouTube ? (
+                              track.shareUrl ? (
+                                <a
+                                  href={track.shareUrl}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                  className={menuItemClass}
+                                  onClick={() => setOpenMenuId(null)}
+                                >
+                                  <ExternalLink size={14} /> Open on YouTube
+                                </a>
+                              ) : null
+                            ) : (
+                              <>
+                                <button
+                                  type="button"
+                                  className={menuItemClass}
+                                  onClick={() => {
+                                    setOpenMenuId(null);
+                                    previewDrop(track, tracks);
+                                  }}
+                                >
+                                  <Zap size={14} /> Preview Drop
+                                </button>
+                                <button
+                                  type="button"
+                                  className={menuItemClass}
+                                  disabled={downloading}
+                                  onClick={() => {
+                                    setOpenMenuId(null);
+                                    void download(track);
+                                  }}
+                                >
+                                  {downloading ? (
+                                    <Loader2 size={14} className="animate-spin" />
+                                  ) : (
+                                    <Download size={14} />
+                                  )}
+                                  Download MP3
+                                </button>
+                                <button
+                                  type="button"
+                                  className={menuItemClass}
+                                  disabled={caching}
+                                  onClick={() => {
+                                    setOpenMenuId(null);
+                                    void cache(track);
+                                  }}
+                                >
+                                  {caching ? (
+                                    <Loader2 size={14} className="animate-spin" />
+                                  ) : (
+                                    <CloudDownload size={14} />
+                                  )}
+                                  Save Offline
+                                </button>
+                              </>
+                            )}
+                          </div>
+                        ) : null}
+                      </div>
+
                       <button
                         type="button"
-                        className={cx('btn btn-sm', added ? 'btn-ghost' : 'btn-primary')}
+                        className={cx('btn btn-sm flex-shrink-0', added ? 'btn-ghost' : 'btn-primary')}
                         disabled={added}
                         onClick={() => handleAdd(track)}
                       >

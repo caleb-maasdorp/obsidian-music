@@ -1519,7 +1519,7 @@ export function FullScreenPlayer() {
           aria-modal="true"
           aria-label="Share lyric quote"
         >
-          <div className="flex max-h-[92vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-[var(--border-strong)] bg-[#0d0d10] shadow-2xl">
+          <div className="flex max-h-[88vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-[var(--border-strong)] bg-[#0d0d10] shadow-2xl">
             <div className="flex items-start justify-between gap-3 border-b border-white/5 px-4 py-3 sm:px-5">
               <div>
                 <h3 className="flex items-center gap-2 text-base font-bold">
@@ -1534,9 +1534,9 @@ export function FullScreenPlayer() {
               </IconButton>
             </div>
 
-            <div className="scroll-area grid min-h-0 flex-1 gap-4 overflow-y-auto p-4 sm:grid-cols-[minmax(0,1fr)_260px] sm:p-5">
+            <div className="scroll-area flex max-h-[88vh] min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-4 md:flex-row md:p-5">
               {/* Line picker + style controls */}
-              <div className="flex min-h-0 flex-col gap-3">
+              <div className="flex min-w-0 flex-shrink-0 flex-col gap-3 md:flex-1 md:flex-shrink">
                 <div className="flex items-center justify-between gap-2">
                   <p className="text-[10px] font-bold uppercase tracking-[0.18em] text-[var(--text-faint)]">
                     Lyric lines
@@ -1550,7 +1550,7 @@ export function FullScreenPlayer() {
                     No lyrics available for this track yet. Add custom lyrics first, then come back to share a quote.
                   </p>
                 ) : (
-                  <div className="scroll-area max-h-[260px] min-h-0 overflow-y-auto rounded-xl border border-white/10 bg-black/20 p-1.5">
+                  <div className="scroll-area max-h-36 overflow-y-auto rounded-xl border border-white/10 bg-black/20 p-1.5 md:max-h-64">
                     {quoteSource.map((line, index) => {
                       const selected =
                         quoteSel != null && index >= quoteSel.start && index < quoteSel.start + quoteSel.count;
@@ -1588,7 +1588,7 @@ export function FullScreenPlayer() {
                   <span className="text-[10px] font-bold uppercase tracking-[0.18em] text-[var(--text-faint)]">
                     Background
                   </span>
-                  <div className="flex flex-wrap items-center gap-1.5">
+                  <div className="flex flex-wrap gap-1.5">
                     {(
                       [
                         ['gradient', 'Album Color Gradient'],
@@ -1610,7 +1610,7 @@ export function FullScreenPlayer() {
                   </div>
                 </div>
 
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   <span className="text-[10px] font-bold uppercase tracking-[0.18em] text-[var(--text-faint)]">
                     Ratio
                   </span>
@@ -1631,7 +1631,7 @@ export function FullScreenPlayer() {
               </div>
 
               {/* Preview + save/copy */}
-              <div className="flex flex-col items-center gap-3">
+              <div className="flex flex-shrink-0 flex-col items-center gap-3 md:w-[260px]">
                 <div className="relative w-full max-w-[240px]">
                   <canvas
                     ref={quoteCanvasRef}
