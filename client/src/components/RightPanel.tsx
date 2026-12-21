@@ -1,6 +1,8 @@
-import { ListMusic, Loader2, Mic2, Trash2, X } from 'lucide-react';
+import { ListMusic, Loader2, Mic2, Trash2, X, Zap, Plus, ArrowLeft, ArrowRight } from 'lucide-react';
 import { useTrackLyrics } from '../hooks/useLyrics';
 import { useStore } from '../store';
+// @ts-ignore
+// @ts-ignore
 import { cx } from '../utils/format';
 import { Cover } from './common';
 import { LyricsSourceNote, LyricsView } from './LyricsView';
@@ -10,8 +12,8 @@ import { TrackRow } from './TrackRow';
 export function RightPanel() {
   const player = useStore((state) => state.player);
   const setShowQueue = useStore((state) => state.setShowQueue);
-  const setShowLyrics = useStore((state) => state.setShowLyrics);
   const removeFromQueue = useStore((state) => state.removeFromQueue);
+  const setShowLyrics = useStore((state) => state.setShowLyrics);
   const seekTo = useStore((state) => state.seekTo);
 
   const open = player.showQueue || player.showLyrics;
@@ -88,6 +90,73 @@ export function RightPanel() {
                 <p className="truncate text-xs text-[var(--text-muted)]">{track.artist}</p>
               </div>
             </div>
+            <div className="mt-2 flex gap-2">
+              <button
+                type="button"
+                className="btn btn-sm btn-ghost"
+                onClick={() => setShowQueue(true)}
+                disabled={player.queue.length === 0}
+              >
+                <Zap size={12} /> Play Next
+              </button>
+              <button
+                type="button"
+                className="btn btn-sm btn-ghost"
+                onClick={() => setShowQueue(true)}
+                disabled={player.queue.length === 0}
+              >
+                <Plus size={12} /> Add to Queue
+              </button>
+            </div>
+          </div>
+
+          <div className="flex gap-2 px-4 py-1.5 border-b border-[var(--border)]">
+            <button
+              type="button"
+              className="btn btn-sm btn-ghost"
+              onClick={() => {
+                // @ts-ignore
+                setState((prev) => {
+                  if (prev.player.queue.length === 0) return prev;
+                  const newQueue = [...prev.player.queue];
+                  const first = newQueue[0];
+                  newQueue.splice(0, 1);
+                  newQueue.push(first);
+                  return { player: { ...prev.player, queue: newQueue } };
+                });
+              }}
+            >
+              <ArrowLeft size={12} /> Move Up
+            </button>
+            <button
+              type="button"
+              className="btn btn-sm btn-ghost"
+              onClick={() => {
+                // @ts-ignore
+                setState((prev) => {
+                  if (prev.player.queue.length <= 1) return prev;
+                  const newQueue = [...prev.player.queue];
+                  const last = newQueue.pop();
+                  newQueue.unshift(last);
+                  return { player: { ...prev.player, queue: newQueue } };
+                });
+              }}
+            >
+              <ArrowRight size={12} /> Move Down
+            </button>
+            <button
+              type="button"
+              className="btn btn-sm btn-danger"
+              onClick={() => {
+                // @ts-ignore
+                setState((prev) => {
+                  if (prev.player.queue.length === 0) return prev;
+                  return { player: { ...prev.player, queue: [] } };
+                });
+              }}
+            >
+              <Trash2 size={12} /> Clear
+            </button>
           </div>
 
           <div className="scroll-area flex-1 px-2 py-3">

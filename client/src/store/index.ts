@@ -116,6 +116,10 @@ export interface AppState {
   cycleRepeat: () => void;
   jumpToQueueIndex: (index: number) => void;
   removeFromQueue: (index: number) => void;
+  addToQueue: (tracks: Track | Track[]) => void;
+  playNext: (tracks: Track | Track[]) => void;
+  moveQueueItem: (fromIndex: number, toIndex: number) => void;
+  clearQueue: () => void;
   // Equalizer
   setEQBand: (band: keyof BandSettings, value: number) => void;
   setEQEnabled: (enabled: boolean) => void;
@@ -671,6 +675,89 @@ export const useStore = create<AppState>()(
           const nextIndex = index < queueIndex ? queueIndex - 1 : queueIndex;
           return { player: { ...state.player, queue: nextQueue, queueIndex: nextIndex } };
         });
+      },
+
+      addToQueue: (tracks: Track | Track[]) => {
+        const trackList = Array.isArray(tracks) ? tracks : [tracks];
+        if (trackList.length === 0) return;
+        set((state) => {
+          const existingIds = new Set(state.player.queue.map((t) => t.id));
+          const toAdd = trackList.filter((t) => !existingIds.has(t.id));
+          if (toAdd.length === 0) return state;
+          const newQueue = [...state.player.queue, ...toAdd];
+          return { player: { ...state.player, queue: newQueue } };
+        });
+      },
+
+      playNext: (tracks: Track | Track[]) => {
+        const trackList = Array.isArray(tracks) ? tracks : [tracks];
+        if (trackList.length === 0) return;
+        set((state) => {
+          const { queue, queueIndex, currentTrack } = state.player;
+          // Remove tracks from queue if already present (avoid duplicates)
+          const filteredQueue = queue.filter((t) => !trackList.some((lt) => lt.id === t.id));
+          // Insert new tracks at the position after currentTrack (or at start if nothing playing)
+          let insertIndex: number;
+          if (currentTrack) {
+            insertIndex = queueIndex + 1;
+            if (insertIndex > queue.length) insertIndex = 0;
+          } else {
+            insertIndex = 0;
+          }
+          const newQueue = [
+            ...filteredQueue.slice(0, insertIndex),
+            ...trackList,
+            ...filteredQueue.slice(insertIndex),
+          ];
+          return {
+            player: {
+              ...state.player,
+              queue: newQueue,
+              queueIndex: insertIndex,
+              currentTrack: trackList[0],
+              currentTime: 0,
+              duration: trackList[0].duration || 0,
+              isPlaying: true,
+              playNonce: state.player.playNonce + 1,
+              abLoopStart: null,
+              abLoopEnd: null,
+              previewStopAt: null,
+            },
+          };
+        });
+      },
+
+      moveQueueItem: (fromIndex: number, toIndex: number) => {
+        set((state) => {
+          const { queue, queueIndex } = state.player;
+          if (fromIndex < 0 || fromIndex >= queue.length) return state;
+          const nextQueue = [...queue]; // copy to avoid mutation
+          const [moved] = nextQueue.splice(fromIndex, 1);
+          nextQueue.splice(toIndex, 0, moved);
+          // Adjust queueIndex if it was affected
+          let newIndex = queueIndex;
+          if (queueIndex === fromIndex) newIndex = toIndex;
+          else if (queueIndex > fromIndex && queueIndex <= toIndex) newIndex = queueIndex - 1;
+          else if (queueIndex < fromIndex && queueIndex >= toIndex) newIndex = queueIndex + 1;
+          return { player: { ...state.player, queue: nextQueue, queueIndex: newIndex } };
+        });
+      },
+
+      clearQueue: () => {
+        set((state) => ({
+          player: {
+            ...state.player,
+            queue: [],
+            queueIndex: -1,
+            currentTrack: null,
+            currentTime: 0,
+            isPlaying: false,
+            playNonce: state.player.playNonce + 1,
+            abLoopStart: null,
+            abLoopEnd: null,
+            previewStopAt: null,
+          },
+        }));
       },
 
       // ===== Equalizer =====
