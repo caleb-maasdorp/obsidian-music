@@ -58,6 +58,9 @@ export function Sidebar() {
       <aside
         className={cx(
           'app-sidebar glass',
+          'relative',
+          'shrink-0',
+          'md:flex',
           mobileOpen && 'mobile-open',
           sidebarCollapsed && 'sb-mini',
         )}
