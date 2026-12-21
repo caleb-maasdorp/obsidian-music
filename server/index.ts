@@ -13,6 +13,7 @@ import helmet from 'helmet';
 import dotenv from 'dotenv';
 import path from 'node:path';
 import fs from 'node:fs';
+import crypto from 'node:crypto';
 import { Readable } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 import {
@@ -757,18 +758,54 @@ app.get('/api/discover/recommendations', async (req: Request, res: Response) => 
   }
 });
 
+function releaseKind(trackCount: number): 'Single' | 'EP' | 'Album' {
+  if (trackCount > 0 && trackCount <= 2) return 'Single';
+  if (trackCount > 2 && trackCount <= 5) return 'EP';
+  return 'Album';
+}
+
 app.get('/api/discover/new-releases', async (req: Request, res: Response) => {
   const artistsRaw = queryString(req.query.artists);
   const limit = clampInt(req.query.limit, 12, 1, 30);
   const artists = artistsRaw.split(',').map((value) => value.trim()).filter(Boolean);
   if (artists.length === 0) {
-    res.json({ albums: [], artists: [] });
+    res.json({ albums: [], drops: [], artists: [] });
     return;
   }
   try {
-    const albums = await newReleasesForArtists(artists, limit);
-    res.setHeader('Cache-Control', 'public, max-age=600');
-    res.json({ albums, artists });
+    const override = soundCloudOverride(req);
+    const [albumsRaw, dropBatches] = await Promise.all([
+      newReleasesForArtists(artists, limit),
+      withTimeout(
+        Promise.all(
+          artists.slice(0, 5).map((artist) =>
+            searchSoundCloud(artist, 1, 4, override)
+              .then((result) => result.tracks)
+              .catch(() => [] as ClientTrack[]),
+          ),
+        ),
+        7000,
+        [] as ClientTrack[][],
+      ),
+    ]);
+    const albums = albumsRaw.map((album) => ({ ...album, kind: releaseKind(album.trackCount) }));
+    // Interleave each followed artist's freshest SoundCloud uploads, dedupe by id.
+    const drops: ClientTrack[] = [];
+    const seenDrops = new Set<string>();
+    const maxLen = Math.max(0, ...dropBatches.map((batch) => batch.length));
+    for (let index = 0; index < maxLen && drops.length < 12; index += 1) {
+      for (const batch of dropBatches) {
+        const track = batch[index];
+        if (!track || !track.audioUrl) continue;
+        const key = track.id || `${track.source}:${track.sourceId}`;
+        if (seenDrops.has(key)) continue;
+        seenDrops.add(key);
+        drops.push(cleanClientTrack(track));
+        if (drops.length >= 12) break;
+      }
+    }
+    res.setHeader('Cache-Control', 'public, max-age=300');
+    res.json({ albums, drops, artists });
   } catch (error) {
     console.error('[discover] new releases failed:', error);
     res.status(502).json({ error: 'Could not load new releases' });
@@ -1665,10 +1702,15 @@ app.post('/api/download', handleDownload);
 
 // ===== Spotify export matching (iTunes metadata + SoundCloud / Audiomack / YouTube) =====
 
+type MatchSourcePreference = 'auto' | 'soundcloud' | 'audiomack' | 'youtube';
+
 app.get('/api/spotify/match', async (req: Request, res: Response) => {
   const rawTitle = queryString(req.query.title);
   const rawArtist = queryString(req.query.artist);
   const rawAlbum = queryString(req.query.album);
+  const rawSource = queryString(req.query.source).toLowerCase();
+  const preferredSource: MatchSourcePreference =
+    rawSource === 'soundcloud' || rawSource === 'audiomack' || rawSource === 'youtube' ? rawSource : 'auto';
   if (!rawTitle || !rawArtist) {
     res.status(400).json({ error: 'Both title and artist are required' });
     return;
@@ -1711,21 +1753,40 @@ app.get('/api/spotify/match', async (req: Request, res: Response) => {
     if (scResult.status === 'fulfilled') consider(scResult.value.tracks, 0.3);
     if (amResult.status === 'fulfilled') consider(amResult.value.tracks, 0.2);
     if (ytResult.status === 'fulfilled') consider(ytResult.value, 0);
-    candidates.sort((a, b) => b.score - a.score);
-    const best = candidates[0];
-    const matched = Boolean(best && best.score >= 3.5);
-    const matchedTrack =
-      matched && best
-        ? officialMeta
-          ? applyMetadataToClientTrack(cleanClientTrack(best.track), officialMeta)
-          : cleanClientTrack(best.track)
-        : null;
+
+    const pool = (preferredSource === 'auto'
+      ? candidates
+      : candidates.filter((candidate) => candidate.track.source === preferredSource)
+    ).sort((a, b) => b.score - a.score);
+    // An explicitly chosen provider only needs a plausible title/artist match;
+    // Auto Best keeps the stricter cross-source threshold.
+    const minScore = preferredSource === 'auto' ? 3.5 : 2;
+    const best = pool[0];
+    const matched = Boolean(best && best.score >= minScore);
+    const decorate = (track: ClientTrack): ClientTrack =>
+      officialMeta ? applyMetadataToClientTrack(cleanClientTrack(track), officialMeta) : cleanClientTrack(track);
+    const matchedTrack = matched && best ? decorate(best.track) : null;
+
+    // Top 3 alternatives from the selected provider (or overall for Auto Best).
+    const alternatives: ClientTrack[] = [];
+    const seenAlternatives = new Set<string>();
+    for (const candidate of pool) {
+      const clean = cleanClientTrack(candidate.track);
+      const altKey = `${clean.source}:${clean.sourceId || clean.id}`;
+      if (seenAlternatives.has(altKey)) continue;
+      seenAlternatives.add(altKey);
+      alternatives.push(decorate(clean));
+      if (alternatives.length >= 3) break;
+    }
+
     res.setHeader('Cache-Control', 'public, max-age=300');
     res.json({
       matched,
       match: matchedTrack,
+      candidates: alternatives,
       score: best?.score ?? 0,
-      source: matchedTrack ? matchedTrack.source : null,
+      source: matchedTrack ? matchedTrack.source : preferredSource === 'auto' ? null : preferredSource,
+      preferredSource,
       official: officialMeta
         ? {
             title: officialMeta.officialTitle,
@@ -1971,6 +2032,334 @@ app.post('/api/ai-playlist', async (req: Request, res: Response) => {
     provider: 'builtin',
     queries: plan.queries,
     ids: chosen.map((item) => String(item.candidate.id ?? '')).filter(Boolean),
+  });
+});
+
+// ===== Cross-device QR sync rooms =====
+//
+// A desktop opens a short-lived 6-digit room (plus a sync token), shows a QR
+// code encoding `?pair=CODE`, and a phone joins/pulls/pushes the same room.
+// State is merged without duplicate tracks and persisted to server/data.
+
+interface SyncStatePayload {
+  library: Array<Record<string, unknown>>;
+  likedIds: string[];
+  playlists: Array<Record<string, unknown>>;
+  followedArtists: string[];
+  listeningHistory: Array<Record<string, unknown>>;
+  taste: Record<string, unknown>;
+}
+
+interface SyncRoom {
+  code: string;
+  token: string;
+  createdAt: number;
+  updatedAt: number;
+  expiresAt: number;
+  version: number;
+  state: SyncStatePayload;
+}
+
+const SYNC_DATA_DIR = path.join(__dirname, 'data');
+const SYNC_FILE = path.join(SYNC_DATA_DIR, 'sync-sessions.json');
+const SYNC_TTL_MS = 15 * 60 * 1000;
+const MAX_SYNC_LIBRARY = 5000;
+
+function asSyncRecord(value: unknown): Record<string, unknown> {
+  return value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
+}
+
+function asRecordList(value: unknown, max: number): Array<Record<string, unknown>> {
+  if (!Array.isArray(value)) return [];
+  return value
+    .filter((item): item is Record<string, unknown> => Boolean(item) && typeof item === 'object' && !Array.isArray(item))
+    .slice(0, max);
+}
+
+function uniqueTextList(values: unknown, max = 500): string[] {
+  const out: string[] = [];
+  const seen = new Set<string>();
+  const list = Array.isArray(values) ? values : [];
+  for (const value of list) {
+    if (typeof value !== 'string') continue;
+    const trimmed = value.trim();
+    if (!trimmed) continue;
+    const key = trimmed.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(trimmed);
+    if (out.length >= max) break;
+  }
+  return out;
+}
+
+function normalizeSyncState(raw: unknown): SyncStatePayload {
+  const record = asSyncRecord(raw);
+  const tasteRaw = asSyncRecord(record.taste);
+  const followedArtists = uniqueTextList(
+    [
+      ...(Array.isArray(record.followedArtists) ? record.followedArtists : []),
+      ...(Array.isArray(tasteRaw.followedArtists) ? tasteRaw.followedArtists : []),
+    ],
+    200,
+  );
+  return {
+    library: asRecordList(record.library, MAX_SYNC_LIBRARY),
+    likedIds: uniqueTextList(Array.isArray(record.likedIds) ? record.likedIds : [], MAX_SYNC_LIBRARY),
+    playlists: asRecordList(record.playlists, 500),
+    followedArtists,
+    listeningHistory: asRecordList(record.listeningHistory ?? record.history, 500),
+    taste: { ...tasteRaw, followedArtists },
+  };
+}
+
+function mergePlaylistRecords(base: Array<Record<string, unknown>>, incoming: Array<Record<string, unknown>>): Array<Record<string, unknown>> {
+  const keyOf = (playlist: Record<string, unknown>): string => {
+    const id = typeof playlist.id === 'string' ? playlist.id.trim() : '';
+    if (id) return `id:${id}`;
+    return `title:${String(playlist.title ?? '').trim().toLowerCase()}`;
+  };
+  const out = base.map((playlist) => ({ ...playlist }));
+  const indexByKey = new Map<string, number>();
+  out.forEach((playlist, index) => indexByKey.set(keyOf(playlist), index));
+
+  for (const rawIncoming of incoming) {
+    const key = keyOf(rawIncoming);
+    const existingIndex = indexByKey.get(key);
+    if (existingIndex === undefined) {
+      indexByKey.set(key, out.length);
+      out.push({ ...rawIncoming });
+      continue;
+    }
+    const existing = out[existingIndex];
+    const merged: Record<string, unknown> = { ...existing };
+    const baseTrackIds = Array.isArray(existing.trackIds) ? existing.trackIds : [];
+    const nextTrackIds = Array.isArray(rawIncoming.trackIds) ? rawIncoming.trackIds : [];
+    merged.trackIds = uniqueTextList([...baseTrackIds, ...nextTrackIds], 3000);
+    if (!merged.description && rawIncoming.description) merged.description = rawIncoming.description;
+    if (!merged.coverArt && rawIncoming.coverArt) merged.coverArt = rawIncoming.coverArt;
+    if (!merged.title && rawIncoming.title) merged.title = rawIncoming.title;
+    if (!merged.source && rawIncoming.source) merged.source = rawIncoming.source;
+    const baseEntries = Array.isArray(existing.entries) ? existing.entries : [];
+    const nextEntries = Array.isArray(rawIncoming.entries) ? rawIncoming.entries : [];
+    if (nextEntries.length > baseEntries.length) {
+      merged.entries = nextEntries;
+      if (Array.isArray(rawIncoming.matchedIds)) merged.matchedIds = rawIncoming.matchedIds;
+    }
+    merged.updatedAt = Math.max(Number(existing.updatedAt) || 0, Number(rawIncoming.updatedAt) || 0) || Date.now();
+    out[existingIndex] = merged;
+  }
+  return out;
+}
+
+function mergeHistoryRecords(base: Array<Record<string, unknown>>, incoming: Array<Record<string, unknown>>): Array<Record<string, unknown>> {
+  const keyOf = (entry: Record<string, unknown>): string => {
+    const id = typeof entry.id === 'string' ? entry.id.trim() : '';
+    if (id) return `id:${id}`;
+    return `meta:${String(entry.title ?? '').trim().toLowerCase()}|${String(entry.artist ?? '').trim().toLowerCase()}`;
+  };
+  const byKey = new Map<string, Record<string, unknown>>();
+  for (const entry of [...base, ...incoming]) {
+    const key = keyOf(entry);
+    const previous = byKey.get(key);
+    if (!previous || (Number(entry.playedAt) || 0) >= (Number(previous.playedAt) || 0)) {
+      byKey.set(key, { ...entry });
+    }
+  }
+  return Array.from(byKey.values())
+    .sort((a, b) => (Number(b.playedAt) || 0) - (Number(a.playedAt) || 0))
+    .slice(0, 200);
+}
+
+function mergeTasteRecords(base: Record<string, unknown>, incoming: Record<string, unknown>): Record<string, unknown> {
+  const out: Record<string, unknown> = { ...base };
+  for (const [key, value] of Object.entries(incoming)) {
+    if (value === undefined || value === null) continue;
+    if (key === 'seeds' || key === 'followedArtists') {
+      const baseList = Array.isArray(out[key]) ? (out[key] as unknown[]) : [];
+      const nextList = Array.isArray(value) ? value : [];
+      out[key] = uniqueTextList([...baseList, ...nextList], 200);
+    } else if (key === 'spotifyEntries') {
+      const merged: unknown[] = [];
+      const seen = new Set<string>();
+      for (const list of [out[key], value]) {
+        if (!Array.isArray(list)) continue;
+        for (const entry of list) {
+          const record = asSyncRecord(entry);
+          const title = String(record.title ?? '').trim();
+          const artist = String(record.artist ?? '').trim();
+          if (!title || !artist) continue;
+          const entryKey = `${title.toLowerCase()}|${artist.toLowerCase()}`;
+          if (seen.has(entryKey)) continue;
+          seen.add(entryKey);
+          merged.push(entry);
+        }
+      }
+      out[key] = merged.slice(0, 3000);
+    } else if (key === 'lastSyncedAt') {
+      const nextTime = Number(value) || 0;
+      const prevTime = Number(out[key]) || 0;
+      out[key] = prevTime || nextTime ? Math.max(prevTime, nextTime) : null;
+    } else if (out[key] === undefined || out[key] === null || out[key] === '' || out[key] === 0) {
+      out[key] = value;
+    }
+  }
+  return out;
+}
+
+function mergeSyncStates(base: SyncStatePayload, incoming: SyncStatePayload): SyncStatePayload {
+  const library = [...base.library];
+  const seenTracks = new Set(library.map((track) => String(track.id ?? '')).filter(Boolean));
+  for (const track of incoming.library) {
+    const id = typeof track.id === 'string' ? track.id : '';
+    if (!id || seenTracks.has(id)) continue;
+    seenTracks.add(id);
+    library.push(track);
+    if (library.length >= MAX_SYNC_LIBRARY) break;
+  }
+  const followedArtists = uniqueTextList([...base.followedArtists, ...incoming.followedArtists], 200);
+  const taste = mergeTasteRecords(base.taste, { ...incoming.taste, followedArtists });
+  return {
+    library,
+    likedIds: uniqueTextList([...base.likedIds, ...incoming.likedIds], MAX_SYNC_LIBRARY),
+    playlists: mergePlaylistRecords(base.playlists, incoming.playlists),
+    followedArtists,
+    listeningHistory: mergeHistoryRecords(base.listeningHistory, incoming.listeningHistory),
+    taste,
+  };
+}
+
+function readSyncStore(): Record<string, SyncRoom> {
+  try {
+    if (!fs.existsSync(SYNC_FILE)) return {};
+    const parsed = JSON.parse(fs.readFileSync(SYNC_FILE, 'utf8')) as unknown;
+    const raw = asSyncRecord(parsed);
+    const now = Date.now();
+    const store: Record<string, SyncRoom> = {};
+    for (const [code, value] of Object.entries(raw)) {
+      if (!/^\d{6}$/.test(code)) continue;
+      const record = asSyncRecord(value);
+      const expiresAt = Number(record.expiresAt);
+      if (!Number.isFinite(expiresAt) || expiresAt < now) continue;
+      store[code] = {
+        code,
+        token: String(record.token ?? ''),
+        createdAt: Number(record.createdAt) || now,
+        updatedAt: Number(record.updatedAt) || now,
+        expiresAt,
+        version: Number(record.version) || 1,
+        state: normalizeSyncState(record.state),
+      };
+    }
+    return store;
+  } catch (error) {
+    console.error('[sync] could not read sessions:', error);
+    return {};
+  }
+}
+
+function writeSyncStore(store: Record<string, SyncRoom>): void {
+  try {
+    fs.mkdirSync(SYNC_DATA_DIR, { recursive: true });
+    fs.writeFileSync(SYNC_FILE, JSON.stringify(store, null, 2), 'utf8');
+  } catch (error) {
+    console.error('[sync] could not persist sessions:', error);
+  }
+}
+
+app.post('/api/sync/session', (req: Request, res: Response) => {
+  const store = readSyncStore();
+  let code = '';
+  for (let attempt = 0; attempt < 30; attempt += 1) {
+    const candidate = String(crypto.randomInt(100000, 1000000));
+    if (!store[candidate]) {
+      code = candidate;
+      break;
+    }
+  }
+  if (!code) {
+    res.status(503).json({ error: 'Could not allocate a sync code. Please try again.' });
+    return;
+  }
+  const now = Date.now();
+  const state = normalizeSyncState(req.body?.state);
+  const room: SyncRoom = {
+    code,
+    token: crypto.randomBytes(18).toString('hex'),
+    createdAt: now,
+    updatedAt: now,
+    expiresAt: now + SYNC_TTL_MS,
+    version: 1,
+    state,
+  };
+  store[code] = room;
+  writeSyncStore(store);
+  res.status(201).json({
+    code,
+    token: room.token,
+    createdAt: room.createdAt,
+    updatedAt: room.updatedAt,
+    expiresAt: room.expiresAt,
+    version: room.version,
+    state: room.state,
+  });
+});
+
+app.post('/api/sync/push', (req: Request, res: Response) => {
+  const code = String(req.body?.code ?? '').trim();
+  const token = String(req.body?.token ?? '').trim();
+  const store = readSyncStore();
+  const room = store[code];
+  if (!room) {
+    res.status(404).json({ error: 'Sync code not found or expired. Create a new pairing code.' });
+    return;
+  }
+  if (token && room.token && token !== room.token) {
+    res.status(403).json({ error: 'Invalid sync token for this pairing code.' });
+    return;
+  }
+  const now = Date.now();
+  room.state = mergeSyncStates(room.state, normalizeSyncState(req.body?.state));
+  room.version += 1;
+  room.updatedAt = now;
+  room.expiresAt = Math.max(room.expiresAt, now + SYNC_TTL_MS);
+  store[code] = room;
+  writeSyncStore(store);
+  res.json({
+    code,
+    state: room.state,
+    createdAt: room.createdAt,
+    updatedAt: room.updatedAt,
+    expiresAt: room.expiresAt,
+    version: room.version,
+  });
+});
+
+app.get('/api/sync/pull/:code', (req: Request, res: Response) => {
+  const code = String(req.params.code ?? '').trim();
+  const token = queryString(req.query.token);
+  const store = readSyncStore();
+  const room = store[code];
+  if (!room) {
+    res.status(404).json({ error: 'Sync code not found or expired. Create a new pairing code.' });
+    return;
+  }
+  if (token && room.token && token !== room.token) {
+    res.status(403).json({ error: 'Invalid sync token for this pairing code.' });
+    return;
+  }
+  const now = Date.now();
+  room.expiresAt = Math.max(room.expiresAt, now + SYNC_TTL_MS);
+  store[code] = room;
+  writeSyncStore(store);
+  res.setHeader('Cache-Control', 'no-store');
+  res.json({
+    code,
+    state: room.state,
+    createdAt: room.createdAt,
+    updatedAt: room.updatedAt,
+    expiresAt: room.expiresAt,
+    version: room.version,
   });
 });
 

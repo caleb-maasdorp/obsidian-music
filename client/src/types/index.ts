@@ -141,6 +141,7 @@ export interface CatalogAlbum {
   trackCount?: number;
   /** 1000x1000 cover art. */
   coverArt: string;
+  kind?: 'Single' | 'EP' | 'Album';
   shareUrl?: string;
 }
 

@@ -84,6 +84,7 @@ export interface AppState {
   sidebarCollapsed: boolean;
   // UI (transient)
   mobileSidebarOpen: boolean;
+  syncModalOpen: boolean;
   activeView: ViewId;
   profilePage: ProfilePageRef | null;
   toast: ToastMessage | null;
@@ -124,6 +125,7 @@ export interface AppState {
   setTheme: (theme: ThemeId) => void;
   toggleSidebar: () => void;
   setMobileSidebarOpen: (open: boolean) => void;
+  setSyncModalOpen: (open: boolean) => void;
   setSubsonic: (config: SubsonicConfig) => void;
   setApiSettings: (settings: ApiSettings) => void;
   setShowFullScreen: (show: boolean) => void;
@@ -249,6 +251,7 @@ export const useStore = create<AppState>()(
       apiSettings: loadApiSettings(),
       sidebarCollapsed: false,
       mobileSidebarOpen: false,
+      syncModalOpen: false,
       activeView: 'home',
       profilePage: null,
       toast: null,
@@ -705,6 +708,10 @@ export const useStore = create<AppState>()(
 
       setMobileSidebarOpen: (open) => {
         set({ mobileSidebarOpen: open });
+      },
+
+      setSyncModalOpen: (open) => {
+        set({ syncModalOpen: open });
       },
 
       setSubsonic: (config) => {

@@ -137,6 +137,7 @@ export function HomeView() {
   const [recsLoading, setRecsLoading] = useState(false);
   const [newReleaseAlbums, setNewReleaseAlbums] = useState<CatalogAlbum[]>([]);
   const [soundcloudDrops, setSoundcloudDrops] = useState<Track[]>([]);
+  const [showNewReleases, setShowNewReleases] = useState(false);
   const [releasesLoading, setReleasesLoading] = useState(false);
   const [trending, setTrending] = useState<Track[]>([]);
   const [trendingLoading, setTrendingLoading] = useState(false);
@@ -552,9 +553,82 @@ export function HomeView() {
             <button type="button" className="btn btn-primary" onClick={() => setActiveView('playlists')}>
               <Sparkles size={15} /> AI Playlist
             </button>
+            <button
+              type="button"
+              className="relative flex h-10 w-10 items-center justify-center rounded-2xl bg-[var(--surface-2)] hover:bg-[var(--surface-3)]"
+              onClick={() => setShowNewReleases(true)}
+            >
+              <CircleAlert size={17} className="hidden sm:inline absolute -top-1 -right-1 bg-emerald-500 text-[var(--surface-0)] rounded-full w-4 h-4 text-xs font-bold" />
+              <MonitorPlay size={18} className="text-[var(--accent)]" />
+            </button>
           </>
         }
       />
+
+      {/* ===== What's New Drawer ===== */}
+      {showNewReleases && (
+        <div className="fixed inset-0 bg-black/70 backdrop-blur z-40 flex items-center justify-center p-4">
+          <div className="bg-[var(--surface-0)] rounded-2xl max-w-2xl w-full max-h-[80vh] overflow-y-auto border border-[var(--border)] p-6">
+            <div className="flex items-center justify-between mb-6">
+              <h2 className="text-xl font-bold">What's New</h2>
+              <button
+                type="button"
+                onClick={() => setShowNewReleases(false)}
+                className="text-[var(--text-muted)] hover:text-[var(--accent)]"
+              >
+                <CircleAlert size={14} /> Close
+              </button>
+            </div>
+            <div className="grid grid-cols-2 gap-4">
+              <section>
+                <h3 className="text-base font-medium mb-3">New Albums</h3>
+                <div className="space-y-3">
+                  {newReleaseAlbums.map((album) => {
+                    const kind = album.kind ?? 'Album';
+                    const kindLabel = kind === 'Single' ? 'Single' : kind === 'EP' ? 'EP' : 'Album';
+                    return (
+                      <div
+                        key={album.id}
+                        className="rounded-xl border border-white/10 p-3 hover:bg-[var(--surface-3)] transition-colors"
+                      >
+                        <Cover src={album.coverArt} alt={album.title} className="h-20 w-20 object-cover rounded" />
+                        <div className="ml-3">
+                          <p className="font-semibold truncate">{album.title}</p>
+                          <p className="text-xs text-[var(--text-muted)]">{album.artist}</p>
+                          <p className="text-[10px] font-semibold text-emerald-400">{kindLabel}</p>
+                        </div>
+                      </div>
+                    );
+                  })}
+                  {newReleaseAlbums.length === 0 && (
+                    <p className="text-xs text-[var(--text-muted)]">No new releases yet.</p>
+                  )}
+                </div>
+              </section>
+              <section>
+                <h3 className="text-base font-medium mb-3">SoundCloud Drops</h3>
+                <div className="space-y-3">
+                  {soundcloudDrops.map((track) => (
+                    <div
+                      key={track.id}
+                      className="rounded-xl border border-white/10 p-3 hover:bg-[var(--surface-3)] transition-colors"
+                    >
+                      <Cover src={track.coverArt} alt={track.title} className="h-20 w-20 object-cover rounded" />
+                      <div className="ml-3">
+                        <p className="font-semibold truncate">{track.title}</p>
+                        <p className="text-xs text-[var(--text-muted)]">{track.artist}</p>
+                      </div>
+                    </div>
+                  ))}
+                  {soundcloudDrops.length === 0 && (
+                    <p className="text-xs text-[var(--text-muted)]">No new drops yet.</p>
+                  )}
+                </div>
+              </section>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* ===== Taste DNA Sync Card ===== */}
       <section className={cx(GLASS, 'mb-6')}>

@@ -135,16 +135,52 @@ export async function generateAiPlaylist(
   };
 }
 
-/** Matches one Spotify export entry across SoundCloud, Audiomack and YouTube using iTunes metadata. */
-export async function matchSpotifyEntry(entry: SpotifyEntry): Promise<Track | null> {
-  const params = new URLSearchParams({ title: entry.title, artist: entry.artist });
+export type TrackSourcePreference = 'auto' | 'soundcloud' | 'audiomack' | 'youtube';
+
+export interface SpotifyMatchResult {
+  matched: boolean;
+  match: Track | null;
+  alternatives: Track[];
+  score: number;
+  source: Track['source'] | null;
+  preferredSource: TrackSourcePreference;
+}
+
+/**
+ * Matches one Spotify export entry across SoundCloud, Audiomack and YouTube
+ * using iTunes metadata. `source` biases the match to a specific provider and
+ * the response includes up to 3 alternatives from the chosen provider.
+ */
+export async function matchSpotifyEntry(
+  entry: SpotifyEntry,
+  source: TrackSourcePreference = 'auto',
+): Promise<SpotifyMatchResult> {
+  const params = new URLSearchParams({
+    title: entry.title,
+    artist: entry.artist,
+    source,
+  });
   if (entry.album) params.set('album', entry.album);
-  const data = await apiJson<{ matched?: boolean; match?: RemoteAiTrack | null }>(
-    `/api/spotify/match?${params.toString()}`,
-    { timeoutMs: 30000 },
-  );
-  if (!data.matched || !data.match) return null;
-  return normalizeRemoteTrack(data.match, 0);
+  const data = await apiJson<{
+    matched?: boolean;
+    match?: RemoteAiTrack | null;
+    candidates?: RemoteAiTrack[];
+    score?: number;
+    source?: string | null;
+    preferredSource?: string;
+  }>(`/api/spotify/match?${params.toString()}`, { timeoutMs: 30000 });
+  const alternatives = (data.candidates ?? [])
+    .map((track, index) => normalizeRemoteTrack(track, index))
+    .filter((track): track is Track => Boolean(track));
+  const match = data.matched && data.match ? normalizeRemoteTrack(data.match, 0) : null;
+  return {
+    matched: Boolean(data.matched),
+    match,
+    alternatives,
+    score: data.score ?? 0,
+    source: match ? match.source : null,
+    preferredSource: source,
+  };
 }
 
 export async function getHealth(): Promise<HealthResponse> {

@@ -4,13 +4,16 @@ import {
   Mic2,
   Settings,
   SlidersHorizontal,
+  QrCode,
   Wifi,
   WifiOff,
 } from 'lucide-react';
+import { useEffect, useState } from 'react';
 import { useStore } from '../store';
 import type { ViewId } from '../types';
 import { cx } from '../utils/format';
 import { IconButton } from './common';
+import { SyncModal } from './SyncModal';
 
 const VIEW_TITLES: Record<ViewId, string> = {
   home: 'Home',
@@ -31,6 +34,11 @@ export function TopBar({ online }: { online: boolean }) {
   const setShowLyrics = useStore((state) => state.setShowLyrics);
   const setShowEqualizer = useStore((state) => state.setShowEqualizer);
   const hasTrack = useStore((state) => Boolean(state.player.currentTrack));
+  const [syncModalOpen, setSyncModalOpenLocal] = useState(false);
+
+  useEffect(() => {
+    setSyncModalOpenLocal(syncModalOpen);
+  }, [syncModalOpen]);
 
   return (
     <header className="topbar sticky top-0 z-30 border-b border-[var(--border)]">
@@ -98,7 +106,16 @@ export function TopBar({ online }: { online: boolean }) {
         >
           <Settings size={17} />
         </IconButton>
+        <IconButton
+          label="Sync via QR"
+          small
+          className="lg:hidden"
+          onClick={() => setSyncModalOpenLocal(true)}
+        >
+          <QrCode size={17} />
+        </IconButton>
       </div>
+      <SyncModal isOpen={syncModalOpen} setIsOpen={setSyncModalOpenLocal} />
     </header>
   );
 }

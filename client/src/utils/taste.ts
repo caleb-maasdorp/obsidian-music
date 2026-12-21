@@ -18,6 +18,7 @@ export interface TasteProfile {
   youtubeTrackCount: number;
   seeds: string[];
   followedArtists: string[];
+  listeningHistory: Array<{ id: string; meta?: any; playedAt: number }>;
   lastSyncedAt: number | null;
 }
 
@@ -36,6 +37,7 @@ export const EMPTY_TASTE: TasteProfile = {
   youtubeTrackCount: 0,
   seeds: [],
   followedArtists: [],
+  listeningHistory: [],
   lastSyncedAt: null,
 };
 
@@ -63,6 +65,14 @@ export function loadTaste(): TasteProfile {
       seeds: Array.isArray(parsed.seeds) ? parsed.seeds.filter((item): item is string => typeof item === 'string') : [],
       followedArtists: Array.isArray(parsed.followedArtists)
         ? parsed.followedArtists.filter((item): item is string => typeof item === 'string')
+        : [],
+      listeningHistory: Array.isArray(parsed.listeningHistory)
+        ? parsed.listeningHistory.filter(
+            (item): item is { id: string; meta?: any; playedAt: number } =>
+              Boolean(item && typeof item === 'object') &&
+              typeof item.id === 'string' &&
+              typeof item.playedAt === 'number'
+          )
         : [],
       lastSyncedAt: typeof parsed.lastSyncedAt === 'number' ? parsed.lastSyncedAt : null,
     };
@@ -144,5 +154,42 @@ export function takeSearchIntent(): { query: string; tab: 'tracks' | 'playlists'
     return { query, tab };
   } catch {
     return null;
+  }
+}
+
+/** Load listening history from localStorage (shared with taste profile). */
+export function loadListeningHistory(): Array<{ id: string; meta?: any; playedAt: number }> {
+  if (typeof window === 'undefined') return [];
+  try {
+    const raw = window.localStorage.getItem(KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as Partial<Record<keyof TasteProfile, unknown>>;
+    return Array.isArray(parsed.listeningHistory)
+      ? parsed.listeningHistory.filter(
+          (item): item is { id: string; meta?: any; playedAt: number } =>
+            Boolean(item && typeof item === 'object') &&
+            typeof item.id === 'string' &&
+            typeof item.playedAt === 'number'
+        )
+      : [];
+  } catch {
+    return [];
+  }
+}
+
+/** Record a listen event (track id + timestamp) and persist to localStorage. */
+export function recordListen(trackId: string, meta?: any): void {
+  try {
+    const existing = loadListeningHistory();
+    const newEntry = { id: trackId, meta, playedAt: Date.now() };
+    // Keep only the most recent 200 entries
+    const merged = [newEntry, ...existing]
+      .sort((a, b) => b.playedAt - a.playedAt)
+      .slice(0, 200);
+    const profile = loadTaste();
+    profile.listeningHistory = merged;
+    saveTaste(profile);
+  } catch {
+    // ignore storage failures
   }
 }

@@ -15,6 +15,7 @@ import {
   Sparkles,
   Trash2,
   Upload,
+  Zap,
 } from 'lucide-react';
 import { useState, useRef, useMemo, type FormEvent } from 'react';
 import { generateAiPlaylist, matchSpotifyEntry } from '../api/ai';
@@ -65,6 +66,21 @@ export function PlaylistsView() {
   const [manualDescription, setManualDescription] = useState('');
   const [manualSelection, setManualSelection] = useState<Set<string>>(() => new Set());
   const [manualSearch, setManualSearch] = useState('');
+
+  // Preferred source for Spotify matching
+  const [preferredSource, setPreferredSource] = useState<'auto' | 'soundcloud' | 'audiomack' | 'youtube'>('auto');
+
+  // Matched tracks from CSV recovery
+  const [matchedTracks, setMatchedTracks] = useState<Array<{ entryIndex: number; track: Track; alternatives: Track[] }>>([]);
+
+  // Per-entry source preferences and alternative selections (track across sequential matching)
+
+  // Open alternative dropdown state for per-entry "Pick Alternative"
+  const [openAltDropdown, setOpenAltDropdown] = useState<number | null>(null);
+
+  // Per-entry source preferences and alternative selections (track across sequential matching)
+  const entryPreferredSource = useRef<Map<number, 'auto' | 'soundcloud' | 'audiomack' | 'youtube'>>(new Map());
+  const entrySelectedAlternative = useRef<Map<number, number>>(new Map());
 
   // Export progress
   const [exportProgress, setExportProgress] = useState<{ done: number; total: number } | null>(null);
@@ -161,20 +177,52 @@ export function PlaylistsView() {
     if (recoverEntries.length === 0) return;
     const limit = Math.min(recoverEntries.length, 40);
     const entries = recoverEntries.slice(0, limit);
-    const matchedTracks: Array<{ entryIndex: number; track: Track }> = [];
-    const matchedSources = new Set<string>();
     setMatchProgress({ done: 0, total: entries.length, current: entries[0].title });
     setRecoverError(null);
+    setMatchedTracks([]);
+    const matchedSources = new Set<string>();
 
     for (let index = 0; index < entries.length; index += 1) {
       const entry = entries[index];
       setMatchProgress({ done: index, total: entries.length, current: `${entry.title} - ${entry.artist}` });
       try {
+        // Use per-entry preferred source, falling back to global preference
+        const source = entryPreferredSource.current.get(index) ?? preferredSource;
         // Server resolves iTunes metadata then matches SoundCloud, Audiomack and YouTube.
-        const match = await matchSpotifyEntry(entry);
-        if (match) {
-          matchedTracks.push({ entryIndex: index, track: match });
-          if (match.source) matchedSources.add(match.source);
+        const matchResult = await matchSpotifyEntry(entry, source);
+        if (matchResult?.match) {
+          matchedTracks.push({ entryIndex: index, track: matchResult.match, alternatives: matchResult.alternatives });
+          // Store the user's source preference for this entry
+          entryPreferredSource.current.set(index, source);
+          if (matchResult.source) matchedSources.add(matchResult.source);
+          // Store alternative selection if the user picked one
+          if (entrySelectedAlternative.current.has(index)) {
+            const altIdx = entrySelectedAlternative.current.get(index)!;
+            if (matchResult.alternatives && altIdx < matchResult.alternatives.length) {
+              const chosen = matchResult.alternatives[altIdx];
+              entrySelectedAlternative.current.set(index, altIdx);
+              // Use the chosen alternative's track info
+              if (chosen.id) {
+                matchedTracks[matchedTracks.length - 1] = {
+                  entryIndex: index,
+                  track: {
+                    id: chosen.id,
+                    title: chosen.title,
+                    artist: chosen.artist,
+                    album: chosen.album,
+                    duration: chosen.duration,
+                    coverArt: chosen.coverArt,
+                    audioUrl: chosen.audioUrl,
+                    source: chosen.source || source,
+                    sourceId: chosen.sourceId,
+                    shareUrl: chosen.shareUrl,
+                    addedAt: Date.now(),
+                  } as Track,
+                  alternatives: matchResult.alternatives,
+                };
+              }
+            }
+          }
         }
       } catch {
         // A single failed lookup should not abort the whole recovery.
@@ -602,16 +650,113 @@ export function PlaylistsView() {
               </p>
             ) : null}
 
+            {/* ===== Prefer Source selector ===== */}
+            <div className="mt-3 flex flex-wrap items-center gap-2">
+              <span className="text-xs font-medium text-[var(--text-faint)]">Prefer source:</span>
+              {['auto', 'soundcloud', 'audiomack', 'youtube'].map((src) => {
+                const isSelected = preferredSource === src;
+                return (
+                  <div
+                    key={src}
+                    className={cx(
+                      'chip',
+                      isSelected && 'active',
+                      'flex items-center gap-1 px-2.5 py-1 text-xs font-semibold transition-colors'
+                    )}
+                  >
+                    <input
+                      type="radio"
+                      checked={isSelected}
+                      onChange={() => setPreferredSource(src as 'auto' | 'soundcloud' | 'audiomack' | 'youtube')}
+                      className="hidden"
+                    />
+                    {src === 'auto' ? 'Auto' : src}
+                  </div>
+                );
+              })}
+            </div>
+
             {recoverEntries.length > 0 ? (
               <div className="flex flex-wrap max-h-28 gap-1.5 overflow-y-auto scroll-area rounded-xl border border-[var(--border)] bg-[var(--surface-2)] p-2.5">
-                {recoverEntries.slice(0, 24).map((entry, index) => (
-                  <span
-                    key={`${entry.title}-${index}`}
-                    className="max-w-full truncate rounded-full bg-[var(--surface-3)] px-2.5 py-1 text-[11px] text-[var(--text-muted)]"
-                  >
-                    {entry.title} <span className="text-[var(--text-faint)]">- {entry.artist}</span>
-                  </span>
-                ))}
+                {recoverEntries.slice(0, 24).map((entry, index) => {
+                  const source = entryPreferredSource.current.get(index) ?? preferredSource;
+                  const altIdx = entrySelectedAlternative.current.get(index);
+                  const matchResult = matchedTracks.find((m) => m.entryIndex === index);
+                  const hasAlternatives = (matchResult?.alternatives?.length ?? 0) > 0;
+                  const alternatives = matchResult?.alternatives || [];
+
+                  return (
+                    <div
+                      key={`${entry.title}-${index}`}
+                      className="flex items-center gap-2 rounded-full bg-[var(--surface-3)] px-2.5 py-1 text-[11px] min-w-48"
+                    >
+                      <span className="flex-1 truncate">
+                        {entry.title} <span className="text-[var(--text-faint)]">- {entry.artist}</span>
+                      </span>
+
+                      {/* Source selector */}
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          className={cx(
+                            'chip',
+                            source === 'auto' && 'active',
+                            'text-[10px] py-0.5 px-2'
+                          )}
+                          onClick={() => {
+                            const next = ['auto', 'soundcloud', 'audiomack', 'youtube']
+                              .find((s) => s !== source) as 'auto' | 'soundcloud' | 'audiomack' | 'youtube' | undefined;
+                            if (next) {
+                              entryPreferredSource.current.set(index, next);
+                            } else {
+                              entryPreferredSource.current.set(index, 'auto');
+                            }
+                          }}
+                        >
+                          {source === 'auto' ? 'Auto' : source}
+                        </button>
+                      </div>
+
+                                      {/* Pick Alternative dropdown (only if has alternatives) */}
+                      {hasAlternatives && (
+                        <div className="hidden sm:inline-block ml-2">
+                          <button
+                            type="button"
+                            className={cx(
+                              'btn btn-sm btn-ghost',
+                              'flex items-center gap-1',
+                            )}
+                            onClick={() => setOpenAltDropdown(index)}
+                          >
+                            <Zap size={12} /> Pick Alternative
+                          </button>
+                          {openAltDropdown === index ? (
+                            <div className="popover-surface absolute left-0 top-full z-10 mt-1 w-48 rounded-2xl border border-white/10 bg-black/55 p-1.5 shadow-2xl backdrop-blur-2xl">
+                              {alternatives.map((alt, i) => (
+                                <button
+                                  key={i}
+                                  type="button"
+                                  className={cx(
+                                    'chip',
+                                    altIdx === i && 'active',
+                                    'text-[10px] py-0.5 px-2'
+                                  )}
+                                  onClick={() => {
+                                    entrySelectedAlternative.current.set(index, i);
+                                    setOpenAltDropdown(null);
+                                  }}
+                                >
+                                  {alt.title} {alt.artist}
+                                </button>
+                              ))}
+                            </div>
+                          ) : null}
+                        </div>
+                      )}
+
+                    </div>
+                  );
+                })}
                 {recoverEntries.length > 24 ? (
                   <span className="px-2 py-1 text-[11px] text-[var(--text-faint)]">
                     +{recoverEntries.length - 24} more

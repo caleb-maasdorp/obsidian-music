@@ -48,17 +48,22 @@ const SOURCE_FILTERS: Array<{ id: SourceFilter; label: string }> = [
 const menuItemClass =
   'flex w-full items-center gap-2 rounded-xl px-2.5 py-2 text-left text-xs font-semibold text-[var(--text)] transition-colors hover:bg-white/10 disabled:opacity-40 disabled:cursor-not-allowed';
 
-const SUGGESTIONS = [
-  'SA Underground',
-  'Nine Vicious',
-  'Oway YSL',
-  'underground rap',
-  'underground hip hop',
-  'rage rap',
-  'pluggnb',
-  'phonk',
-  'indie rock',
-  'alternative r&b',
+const MOODS: Array<{ id: string; label: string; emoji: string }> = [
+  { id: 'chill', label: 'Chill', emoji: '☁️' },
+  { id: 'energetic', label: 'Energetic', emoji: '⚡' },
+  { id: 'melancholy', label: 'Melancholy', emoji: '🌧️' },
+  { id: 'uplifting', label: 'Uplifting', emoji: '🌞' },
+  { id: 'lo-fi', label: 'Lo‑Fi', emoji: '🎧' },
+  { id: 'bass', label: 'Bass', emoji: '🔊' },
+];
+
+const SUBGENRES: Array<{ id: string; label: string }> = [
+  { id: 'underground-rap', label: 'Underground Rap' },
+  { id: 'phonk', label: 'Phonk' },
+  { id: 'pluggnb', label: 'PluggnB' },
+  { id: 'indie-rock', label: 'Indie Rock' },
+  { id: 'alternative-rnb', label: 'Alt R&B' },
+  { id: 'hip-hop', label: 'Hip-Hop' },
 ];
 
 interface ServerTrack {
@@ -183,6 +188,23 @@ export function SearchView() {
   const { busyId: cacheBusyId, cache } = useOfflineCacheTrack();
 
   const selectedSources = useMemo(() => Array.from(sources), [sources]);
+
+  // Seeds + followed artists used for adaptive "Because You Listen To" shelves.
+  const tasteSeeds = useMemo(() => {
+    const fromSeeds = taste.seeds.slice(0, 3);
+    const fromFollowed = taste.followedArtists.slice(0, 3);
+    // Preserve order: seeds first, then followed, dedup by lowercase
+    const seen = new Set<string>();
+    const out: string[] = [];
+    for (const name of [...fromSeeds, ...fromFollowed]) {
+      const key = name.toLowerCase();
+      if (!seen.has(key)) {
+        seen.add(key);
+        out.push(name);
+      }
+    }
+    return out;
+  }, [taste.seeds, taste.followedArtists]);
 
   const runSearch = async (nextQuery: string, nextTab: Tab, nextSources: SourceFilter[]) => {
     const trimmed = nextQuery.trim();
@@ -461,14 +483,56 @@ export function SearchView() {
       ) : null}
 
       {!submitted && !loading && !error ? (
-        <div className="mb-5 flex flex-wrap items-center gap-2">
-          <span className="text-xs font-medium text-[var(--text-faint)]">Try:</span>
-          {SUGGESTIONS.map((suggestion) => (
-            <button key={suggestion} type="button" className="chip" onClick={() => runSuggestion(suggestion)}>
-              {suggestion}
-            </button>
-          ))}
-        </div>
+        <>
+          {/* ===== Because You Listen To ===== */}
+          {taste.seeds.length > 0 || taste.followedArtists.length > 0 ? (
+            <div className="mb-5 flex flex-wrap items-center gap-2">
+              <span className="text-xs font-medium text-[var(--text-faint)]">Because You Listen To</span>
+              {tasteSeeds.map((artistName) => {
+                const following = isFollowing(artistName);
+                return (
+                  <div
+                    key={artistName}
+                    className="flex items-center gap-1.5 rounded-xl px-2.5 py-1.5 text-xs font-semibold transition-colors hover:bg-[var(--surface-3)]"
+                    style={following ? { backgroundColor: 'var(--accent-soft)' } : {}}
+                  >
+                    {following ? (
+                      <Check size={12} className="text-[var(--accent)]" />
+                    ) : null}
+                    <span>{artistName}</span>
+                  </div>
+                );
+              })}
+            </div>
+          ) : null}
+
+          {/* ===== Mood & Subgenre Tiles ===== */}
+          <div className="mb-5 flex flex-wrap items-center gap-2">
+            <span className="text-xs font-medium text-[var(--text-faint)]">Mood:</span>
+            {MOODS.map((mood) => (
+              <button
+                key={mood.id}
+                type="button"
+                className="chip"
+                onClick={() => runSuggestion(mood.id)}
+              >
+                {mood.emoji} {mood.label}
+              </button>
+            ))}
+            <span className="text-xs text-[var(--text-faint)]">/</span>
+            <span className="text-xs font-medium text-[var(--text-faint)]">Subgenre:</span>
+            {SUBGENRES.map((subgenre) => (
+              <button
+                key={subgenre.id}
+                type="button"
+                className="chip"
+                onClick={() => runSuggestion(subgenre.id)}
+              >
+                {subgenre.label}
+              </button>
+            ))}
+          </div>
+        </>
       ) : null}
 
       {error ? (
