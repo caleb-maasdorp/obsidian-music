@@ -117,7 +117,7 @@ export function PlayerBar() {
             disabled={disabled}
             aria-label={player.isPlaying ? 'Pause' : 'Play'}
             title={player.isPlaying ? 'Pause' : 'Play'}
-            className="mx-1 flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-full bg-[var(--accent)] text-[var(--accent-contrast)] shadow-lg transition-transform duration-150 hover:scale-105 active:scale-95 disabled:opacity-40 disabled:hover:scale-100"
+            className="mx-1 flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-full bg-[var(--accent)] text-[var(--accent-contrast)] shadow-lg transition-transform duration-150 hover:scale-105 active:scale-[0.97] disabled:opacity-40 disabled:hover:scale-100"
           >
             {player.isPlaying ? (
               <Pause size={19} fill="currentColor" />

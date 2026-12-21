@@ -146,14 +146,14 @@ textarea:focus-visible {
 
 .glass {
   background-color: var(--surface);
-  -webkit-backdrop-filter: blur(22px) saturate(140%);
-  backdrop-filter: blur(22px) saturate(140%);
+  -webkit-backdrop-filter: blur(28px) saturate(150%);
+  backdrop-filter: blur(28px) saturate(150%);
 }
 
 .glass-solid {
   background-color: var(--surface-solid);
-  -webkit-backdrop-filter: blur(22px) saturate(140%);
-  backdrop-filter: blur(22px) saturate(140%);
+  -webkit-backdrop-filter: blur(28px) saturate(150%);
+  backdrop-filter: blur(28px) saturate(150%);
 }
 
 @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
@@ -167,8 +167,8 @@ textarea:focus-visible {
   background-color: var(--surface);
   border: 1px solid var(--border);
   border-radius: 20px;
-  -webkit-backdrop-filter: blur(24px) saturate(130%);
-  backdrop-filter: blur(24px) saturate(130%);
+  -webkit-backdrop-filter: blur(28px) saturate(150%);
+  backdrop-filter: blur(28px) saturate(150%);
 }
 
 @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
@@ -268,7 +268,8 @@ textarea:focus-visible {
   border: none;
   cursor: pointer;
   flex-shrink: 0;
-  transition: background-color 0.15s ease, color 0.15s ease, transform 0.15s ease, opacity 0.15s ease;
+  transition: background-color 0.15s ease, color 0.15s ease,
+    transform 0.2s cubic-bezier(0.32, 0.72, 0, 1), opacity 0.15s ease;
 }
 
 .icon-btn:hover {
@@ -277,7 +278,7 @@ textarea:focus-visible {
 }
 
 .icon-btn:active {
-  transform: scale(0.92);
+  transform: scale(0.97);
 }
 
 .icon-btn.active {
@@ -322,7 +323,7 @@ textarea:focus-visible {
 }
 
 .chip:active {
-  transform: scale(0.96);
+  transform: scale(0.97);
 }
 
 .chip.active {
@@ -502,13 +503,14 @@ textarea.input {
   border-right: 1px solid var(--border);
   background-color: var(--chrome);
   transform: translateX(0);
-  transition: width 0.2s ease;
+  transition: width 0.36s cubic-bezier(0.32, 0.72, 0, 1),
+    transform 0.42s cubic-bezier(0.32, 0.72, 0, 1), background-color 0.3s ease;
 }
 
 .app-main {
   min-height: var(--app-height, 100vh);
   margin-left: var(--sb-w);
-  transition: margin-left 0.2s ease;
+  transition: margin-left 0.36s cubic-bezier(0.32, 0.72, 0, 1);
 }
 
 @media (min-width: 1024px) {
@@ -527,7 +529,7 @@ textarea.input {
     z-index: 80;
     background-color: var(--surface-solid);
     transform: translateX(-102%);
-    transition: transform 0.25s ease;
+    transition: transform 0.44s cubic-bezier(0.32, 0.72, 0, 1);
   }
 
   .app-sidebar.mobile-open {
@@ -584,8 +586,8 @@ textarea.input {
 
 .topbar {
   background-color: var(--chrome);
-  -webkit-backdrop-filter: blur(28px) saturate(140%);
-  backdrop-filter: blur(28px) saturate(140%);
+  -webkit-backdrop-filter: blur(28px) saturate(150%);
+  backdrop-filter: blur(28px) saturate(150%);
 }
 
 @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
@@ -731,7 +733,7 @@ textarea.input {
   height: 92px;
   border-top: 1px solid var(--border);
   background-color: var(--chrome);
-  transition: left 0.2s ease;
+  transition: left 0.36s cubic-bezier(0.32, 0.72, 0, 1);
 }
 
 .right-panel {
@@ -744,7 +746,7 @@ textarea.input {
   border-left: 1px solid var(--border);
   background-color: var(--chrome);
   transform: translateX(0);
-  transition: transform 0.25s ease;
+  transition: transform 0.44s cubic-bezier(0.32, 0.72, 0, 1), opacity 0.3s ease;
   will-change: transform;
 }
 
@@ -778,7 +780,7 @@ textarea.input {
   flex-direction: column;
   overflow: hidden;
   background-color: var(--bg);
-  animation: fs-in 0.44s cubic-bezier(0.34, 1.56, 0.64, 1) backwards;
+  animation: fs-in 0.5s cubic-bezier(0.32, 0.72, 0, 1) backwards;
   transform-origin: center center;
   will-change: transform, opacity;
   -webkit-user-select: none;
@@ -786,35 +788,35 @@ textarea.input {
 }
 
 .fullscreen-player.fs-closing {
-  animation: fs-out 0.26s cubic-bezier(0.4, 0, 0.2, 1) forwards;
+  animation: fs-out 0.3s cubic-bezier(0.32, 0.72, 0, 1) forwards;
   pointer-events: none;
 }
 
 .fullscreen-player.fs-swiping {
   animation: none !important;
-  transition: transform 0.2s ease;
+  transition: transform 0.2s cubic-bezier(0.32, 0.72, 0, 1);
   will-change: transform;
 }
 
 @keyframes fs-in {
   from {
     opacity: 0;
-    transform: scale(0.93) translate3d(0, 18px, 0);
+    transform: translate3d(0, 28px, 0) scale(0.97);
   }
   to {
     opacity: 1;
-    transform: scale(1) translate3d(0, 0, 0);
+    transform: translate3d(0, 0, 0) scale(1);
   }
 }
 
 @keyframes fs-out {
   from {
     opacity: 1;
-    transform: scale(1) translate3d(0, 0, 0);
+    transform: translate3d(0, 0, 0) scale(1);
   }
   to {
     opacity: 0;
-    transform: scale(0.94) translate3d(0, 14px, 0);
+    transform: translate3d(0, 36px, 0) scale(0.97);
   }
 }
 
@@ -829,7 +831,7 @@ textarea.input {
   border: 1px solid var(--border-strong);
   background-color: var(--surface-solid);
   box-shadow: 0 24px 60px var(--shadow);
-  transition: opacity 0.2s ease, transform 0.2s ease;
+  transition: opacity 0.24s ease, transform 0.36s cubic-bezier(0.32, 0.72, 0, 1);
   will-change: transform, opacity;
 }
 
@@ -1206,8 +1208,94 @@ textarea.input {
 }
 
 .animate-fade-slide-up {
-  animation: fade-slide-up 520ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
+  animation: fade-slide-up 460ms cubic-bezier(0.32, 0.72, 0, 1) backwards;
   will-change: transform, opacity;
+}
+
+@keyframes page-enter {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 14px, 0) scale(0.992);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+.animate-page-enter {
+  animation: page-enter 440ms cubic-bezier(0.32, 0.72, 0, 1) backwards;
+  will-change: transform, opacity;
+}
+
+@keyframes sheet-up {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 100%, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.animate-sheet-up {
+  animation: sheet-up 460ms cubic-bezier(0.32, 0.72, 0, 1) backwards;
+  will-change: transform, opacity;
+}
+
+@keyframes overlay-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.animate-overlay-in {
+  animation: overlay-in 240ms ease-out backwards;
+}
+
+/* Spotify-Canvas mobile full-bleed artwork + white scrubber + safe-area peek card */
+.canvas-cover {
+  object-fit: cover;
+  transform-origin: center;
+  animation: canvas-drift 18s ease-in-out infinite alternate;
+  will-change: transform;
+}
+
+@keyframes canvas-drift {
+  from {
+    transform: scale(1.03) translate3d(0, 0, 0);
+  }
+  to {
+    transform: scale(1.08) translate3d(0, -1.2%, 0);
+  }
+}
+
+.canvas-range {
+  background-image: linear-gradient(
+    to right,
+    #ffffff 0%,
+    #ffffff var(--p, 0%),
+    rgba(255, 255, 255, 0.28) var(--p, 0%),
+    rgba(255, 255, 255, 0.28) 100%
+  );
+}
+
+.canvas-range::-webkit-slider-thumb {
+  background: #ffffff;
+  box-shadow: 0 0 0 2px rgba(0, 0, 0, 0.35);
+}
+
+.canvas-range::-moz-range-thumb {
+  background: #ffffff;
+  box-shadow: 0 0 0 2px rgba(0, 0, 0, 0.35);
+}
+
+.peek-lyrics-card {
+  padding-bottom: max(env(safe-area-inset-bottom, 0px), 12px);
 }
 
 .anim-delay-1 { animation-delay: 40ms; }
@@ -1220,7 +1308,7 @@ textarea.input {
 .anim-delay-8 { animation-delay: 320ms; }
 
 .stagger-list > * {
-  animation: fade-slide-up 500ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
+  animation: fade-slide-up 480ms cubic-bezier(0.32, 0.72, 0, 1) backwards;
   will-change: transform, opacity;
 }
 
@@ -1275,16 +1363,41 @@ textarea.input {
 }
 
 .popover-surface {
-  animation: fade-slide-up 280ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
+  animation: fade-slide-up 300ms cubic-bezier(0.32, 0.72, 0, 1) backwards;
   transform-origin: top right;
+}
+
+/* Tactile macOS/iOS press feedback for cards and buttons */
+.card,
+.media-card,
+.album-cover-btn,
+.btn,
+.icon-btn,
+.chip,
+.nav-item {
+  -webkit-tap-highlight-color: transparent;
+}
+
+.card:active,
+.media-card:active,
+.album-cover-btn:active,
+.btn:active:not(:disabled),
+.icon-btn:active:not(:disabled),
+.chip:active:not(:disabled),
+.nav-item:active {
+  transform: scale(0.97);
 }
 
 @media (prefers-reduced-motion: reduce) {
   .animate-fade-slide-up,
+  .animate-page-enter,
+  .animate-sheet-up,
+  .animate-overlay-in,
   .popover-surface,
   .karaoke-line,
   .karaoke-active,
-  .stagger-list > * {
+  .stagger-list > *,
+  .canvas-cover {
     animation: none !important;
     transition: none !important;
   }

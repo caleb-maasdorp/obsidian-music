@@ -63,7 +63,7 @@ export function MobileDock() {
             type="button"
             onClick={togglePlay}
             aria-label={player.isPlaying ? 'Pause' : 'Play'}
-            className="flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-full bg-[var(--accent)] text-[var(--accent-contrast)] active:scale-95"
+            className="flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-full bg-[var(--accent)] text-[var(--accent-contrast)] active:scale-[0.97]"
           >
             {player.isPlaying ? (
               <Pause size={17} fill="currentColor" />

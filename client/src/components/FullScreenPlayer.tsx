@@ -1,12 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type TouchEvent } from 'react';
 import {
   Camera,
+  Check,
   ChevronDown,
   CloudDownload,
   Copy,
   Disc3,
   Download,
   Heart,
+  ListMusic,
   Loader2,
   Maximize2,
   Mic2,
@@ -40,6 +42,7 @@ import { setCachedLyrics } from '../utils/idb';
 import { findActiveLyricIndex, lyricsCacheKey, parseLrc } from '../utils/lyrics';
 import { renderLyricQuote, type LyricQuoteBackground, type LyricQuoteRatio } from '../utils/lyricQuote';
 import { isJunkAlbum, sanitizeTrack } from '../utils/metadata';
+import { PLACEHOLDER_COVER } from '../utils/placeholder';
 import { renderStoryCard } from '../utils/storyCard';
 import { Cover, IconButton } from './common';
 import { LyricsSourceNote, LyricsView } from './LyricsView';
@@ -169,10 +172,31 @@ function buildLyricsFromRow(row: LrclibRow): LyricsData | null {
   return null;
 }
 
+/** Tracks the Tailwind `md` breakpoint so the mobile canvas player and desktop split only mount one at a time. */
+function useIsMobilePlayer(): boolean {
+  const [isMobile, setIsMobile] = useState(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return false;
+    return window.matchMedia('(max-width: 767px)').matches;
+  });
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
+    const query = window.matchMedia('(max-width: 767px)');
+    const handleChange = () => setIsMobile(query.matches);
+    handleChange();
+    query.addEventListener('change', handleChange);
+    return () => query.removeEventListener('change', handleChange);
+  }, []);
+  return isMobile;
+}
+
 export function FullScreenPlayer() {
   const open = useStore((state) => state.player.showFullScreen);
   const player = useStore((state) => state.player);
   const likedIds = useStore((state) => state.likedIds);
+  const library = useStore((state) => state.library);
+  const playlists = useStore((state) => state.playlists);
+  const jumpToQueueIndex = useStore((state) => state.jumpToQueueIndex);
+  const isMobilePlayer = useIsMobilePlayer();
   const setShowFullScreen = useStore((state) => state.setShowFullScreen);
   const togglePlay = useStore((state) => state.togglePlay);
   const setPlaying = useStore((state) => state.setPlaying);
@@ -218,6 +242,45 @@ export function FullScreenPlayer() {
   const displayArtist = effectiveTrack?.artist ?? track?.artist ?? '';
   const displayAlbum = effectiveTrack?.album ?? track?.album ?? '';
   const displayCoverArt = effectiveTrack?.coverArt ?? track?.coverArt;
+
+  // Centered mobile header context: Liked Songs, the active playlist, or the current album.
+  const contextTitle = useMemo(() => {
+    if (!track) return 'Now Playing';
+    const queue = player.queue;
+    if (queue.length > 0) {
+      const queueKey = queue.map((item) => item.id).join('|');
+      const byId = new Map<string, Track>();
+      for (const item of queue) byId.set(item.id, item);
+      for (const item of library) if (!byId.has(item.id)) byId.set(item.id, item);
+      for (const playlist of playlists) {
+        const resolved = playlist.trackIds
+          .map((id) => (byId.has(id) ? id : null))
+          .filter((id): id is string => id !== null);
+        if (resolved.length > 0 && resolved.join('|') === queueKey) return playlist.title;
+      }
+    }
+    const albumNames = Array.from(
+      new Set(
+        queue
+          .map((item) => sanitizeTrack(item).album)
+          .filter(
+            (album): album is string =>
+              Boolean(album) && album !== 'Single' && album !== 'Unknown Album' && !isJunkAlbum(album),
+          ),
+      ),
+    );
+    if (queue.length > 0 && albumNames.length === 1) return albumNames[0];
+    if (queue.length > 0 && queue.every((item) => likedIds.includes(item.id))) return 'Liked Songs';
+    const containing = playlists.find((playlist) => playlist.trackIds.includes(track.id));
+    if (containing) return containing.title;
+    const trackAlbum = sanitizeTrack(track).album;
+    if (trackAlbum && trackAlbum !== 'Single' && trackAlbum !== 'Unknown Album' && !isJunkAlbum(trackAlbum)) {
+      return trackAlbum;
+    }
+    if (likedIds.includes(track.id)) return 'Liked Songs';
+    return 'Now Playing';
+  }, [track, player.queue, playlists, library, likedIds]);
+
   const lyricsEnabled = open && Boolean(track);
   const { status, lyrics } = useTrackLyrics(lyricsEnabled ? track : null);
   const { busyId: downloadBusyId, download } = useDownloadTrack();
@@ -266,6 +329,13 @@ export function FullScreenPlayer() {
   const [quoteError, setQuoteError] = useState<string | null>(null);
   const quoteCanvasRef = useRef<HTMLCanvasElement | null>(null);
 
+  // Mobile Spotify-canvas sheets + peek/expanded lyrics card.
+  const [mobileSheet, setMobileSheet] = useState(false);
+  const [mobileLyricsOpen, setMobileLyricsOpen] = useState(false);
+  const [queueSheetOpen, setQueueSheetOpen] = useState(false);
+  const peekTouchStartY = useRef<number | null>(null);
+  const lyricsSheetDragStartY = useRef<number | null>(null);
+
   // Swipe-down-to-close gesture (mobile) + video resume state.
   const dragStartY = useRef<number | null>(null);
   const dragYRef = useRef(0);
@@ -313,6 +383,9 @@ export function FullScreenPlayer() {
       setMoreOpen(false);
       setLyricsMenuOpen(false);
       setKaraoke(false);
+      setMobileSheet(false);
+      setMobileLyricsOpen(false);
+      setQueueSheetOpen(false);
       setQuoteSel(null);
       setQuoteReady(false);
       setQuoteError(null);
@@ -471,6 +544,18 @@ export function FullScreenPlayer() {
         setKaraoke(false);
         return;
       }
+      if (mobileLyricsOpen) {
+        setMobileLyricsOpen(false);
+        return;
+      }
+      if (mobileSheet) {
+        setMobileSheet(false);
+        return;
+      }
+      if (queueSheetOpen) {
+        setQueueSheetOpen(false);
+        return;
+      }
       if (moreOpen || lyricsMenuOpen) {
         setMoreOpen(false);
         setLyricsMenuOpen(false);
@@ -480,7 +565,7 @@ export function FullScreenPlayer() {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [open, modal, karaoke, moreOpen, lyricsMenuOpen, setShowFullScreen]);
+  }, [open, modal, karaoke, mobileLyricsOpen, mobileSheet, queueSheetOpen, moreOpen, lyricsMenuOpen, setShowFullScreen]);
 
   // Clicks outside either ••• popover close it.
   useEffect(() => {
@@ -838,11 +923,15 @@ export function FullScreenPlayer() {
   const quoteLines = quoteSel ? quoteSource.slice(quoteSel.start, quoteSel.start + quoteSel.count) : [];
   const menuItemClass =
     'flex w-full items-center gap-2.5 rounded-xl px-3 py-2.5 text-left text-xs font-semibold text-[var(--text)] transition-colors hover:bg-white/10 disabled:opacity-40 disabled:cursor-not-allowed';
+  const mobileSheetItemClass =
+    'flex w-full items-center gap-3 rounded-2xl px-3 py-3 text-left text-[13px] font-semibold text-white/90 transition-colors hover:bg-white/10 active:scale-[0.97] disabled:cursor-not-allowed disabled:opacity-40';
+  const mobileSheetIconClass =
+    'flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-xl bg-white/10 text-white/85';
 
   return (
     <section
       className={cx(
-        'fullscreen-player fixed inset-0 flex max-h-screen flex-col justify-between overflow-hidden pt-[max(env(safe-area-inset-top),12px)] pb-[max(env(safe-area-inset-bottom),12px)]',
+        'fullscreen-player fixed inset-0 flex h-[var(--app-height,100vh)] max-h-screen flex-col justify-between overflow-hidden pt-[max(env(safe-area-inset-top),12px)] pb-0 md:pb-[max(env(safe-area-inset-bottom),12px)]',
         closing && 'fs-closing',
       )}
       aria-label="Full-screen player"
@@ -854,11 +943,11 @@ export function FullScreenPlayer() {
       onTouchCancel={handleTouchEnd}
       style={{
         transform: dragY > 0 ? `translate3d(0, ${dragY}px, 0)` : undefined,
-        transition: dragY > 0 ? 'none' : 'transform 0.24s cubic-bezier(0.22, 1, 0.36, 1)',
+        transition: dragY > 0 ? 'none' : 'transform 0.3s cubic-bezier(0.32, 0.72, 0, 1)',
       }}
     >
-      {/* Adaptive color background derived from the album art */}
-      {track ? (
+      {/* Desktop adaptive color background derived from the album art */}
+      {track && !isMobilePlayer ? (
         <div className="pointer-events-none absolute inset-0 overflow-hidden" aria-hidden="true">
           <div className="absolute inset-0 opacity-70">
             <div className="fs-orb fs-orb-a left-[-18%] top-[-16%] h-[62vh] w-[62vh]" style={orbStyle.a} />
@@ -883,35 +972,70 @@ export function FullScreenPlayer() {
         </div>
       ) : null}
 
-      {/* Swipe-down grab handle */}
-      <div
-        className="pointer-events-none absolute left-1/2 top-[max(6px,env(safe-area-inset-top))] z-20 h-1 w-10 -translate-x-1/2 rounded-full bg-white/25"
-        aria-hidden="true"
-      />
-
-      {/* Header */}
-      <header className="relative z-10 flex flex-shrink-0 items-center gap-2 px-4 pb-2 sm:px-6">
-        <IconButton label="Close full-screen player" onClick={() => setShowFullScreen(false)}>
-          <ChevronDown size={24} />
-        </IconButton>
-        <div className="min-w-0 flex-1 text-center">
-          <p className="text-[10px] font-bold uppercase tracking-[0.18em] text-[var(--text-faint)]">
-            Now playing
-          </p>
-          <p className="truncate text-xs font-semibold text-[var(--text-muted)]">
-            {track && displayAlbum && !isJunkAlbum(displayAlbum) && displayAlbum !== 'Unknown Album'
-              ? displayAlbum
-              : 'Now Playing'}
-          </p>
+      {/* Mobile Spotify Canvas: full-bleed album artwork (or looping music video) + dark scrim */}
+      {track && isMobilePlayer ? (
+        <div className="pointer-events-none absolute inset-0 overflow-hidden bg-black" aria-hidden="true">
+          {videoActive && videoStreamUrl ? (
+            <video
+              key={`mobile-video-${videoId ?? 'mv'}`}
+              ref={videoRef}
+              className="h-full w-full object-cover"
+              src={videoStreamUrl}
+              autoPlay
+              loop
+              playsInline
+              aria-label={`${displayArtist} - ${displayTitle} Official Music Video`}
+              onPlay={() => setVideoPlaying(true)}
+              onPause={() => setVideoPlaying(false)}
+              onTimeUpdate={() => setVideoTime(videoRef.current?.currentTime ?? 0)}
+              onEnded={handleVideoEnded}
+            />
+          ) : (
+            <img
+              key={displayCoverArt || 'cover'}
+              src={displayCoverArt || PLACEHOLDER_COVER}
+              alt=""
+              draggable={false}
+              className="canvas-cover h-full w-full object-cover"
+            />
+          )}
+          <div className="absolute inset-0 bg-gradient-to-b from-black/70 via-black/20 to-black/95" />
         </div>
-        <IconButton
-          label="8SPINE Vinyl"
-          active={vinyl}
-          onClick={() => setVinyl((current) => !current)}
-        >
-          <Disc3 size={18} />
-        </IconButton>
-      </header>
+      ) : null}
+
+      {/* Swipe-down grab handle (desktop) */}
+      {!isMobilePlayer ? (
+        <div
+          className="pointer-events-none absolute left-1/2 top-[max(6px,env(safe-area-inset-top))] z-20 h-1 w-10 -translate-x-1/2 rounded-full bg-white/25"
+          aria-hidden="true"
+        />
+      ) : null}
+
+      {/* Desktop Header */}
+      {!isMobilePlayer ? (
+        <header className="relative z-10 flex flex-shrink-0 items-center gap-2 px-4 pb-2 sm:px-6">
+          <IconButton label="Close full-screen player" onClick={() => setShowFullScreen(false)}>
+            <ChevronDown size={24} />
+          </IconButton>
+          <div className="min-w-0 flex-1 text-center">
+            <p className="text-[10px] font-bold uppercase tracking-[0.18em] text-[var(--text-faint)]">
+              Now playing
+            </p>
+            <p className="truncate text-xs font-semibold text-[var(--text-muted)]">
+              {track && displayAlbum && !isJunkAlbum(displayAlbum) && displayAlbum !== 'Unknown Album'
+                ? displayAlbum
+                : 'Now Playing'}
+            </p>
+          </div>
+          <IconButton
+            label="8SPINE Vinyl"
+            active={vinyl}
+            onClick={() => setVinyl((current) => !current)}
+          >
+            <Disc3 size={18} />
+          </IconButton>
+        </header>
+      ) : null}
 
       {!track ? (
         <div className="relative z-10 flex flex-1 flex-col items-center justify-center gap-3 px-8 text-center">
@@ -925,6 +1049,288 @@ export function FullScreenPlayer() {
           <button type="button" className="btn btn-primary mt-2" onClick={() => setShowFullScreen(false)}>
             Back to library
           </button>
+        </div>
+      ) : isMobilePlayer ? (
+        /* ===== Mobile immersive Spotify Canvas player (< md) ===== */
+        <div className="relative z-10 flex min-h-0 flex-1 flex-col">
+          {/* Top Bar: Chevron down | centered context title | ••• actions */}
+          <header className="flex flex-shrink-0 items-center justify-between gap-2 px-4 pb-1 pt-1">
+            <button
+              type="button"
+              onClick={() => setShowFullScreen(false)}
+              aria-label="Minimize player"
+              className="flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-full border border-white/10 bg-black/25 text-white backdrop-blur-2xl transition-transform duration-200 active:scale-[0.97]"
+            >
+              <ChevronDown size={24} />
+            </button>
+            <p className="min-w-0 flex-1 truncate text-center text-[11px] font-bold uppercase tracking-[0.2em] text-white/80">
+              {contextTitle}
+            </p>
+            <button
+              type="button"
+              onClick={() => setMobileSheet(true)}
+              aria-label="More options"
+              aria-haspopup="dialog"
+              aria-expanded={mobileSheet}
+              className="flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-full border border-white/10 bg-black/25 text-white backdrop-blur-2xl transition-transform duration-200 active:scale-[0.97]"
+            >
+              <MoreHorizontal size={22} />
+            </button>
+          </header>
+
+          {/* Full-bleed artwork canvas breathing space (+ optional vinyl + video status) */}
+          <div className="relative flex min-h-0 flex-1 flex-col items-center justify-center px-6 text-center">
+            {vinyl && mode !== 'video' ? (
+              <div className="vinyl-shell fs-art-scale relative h-48 w-48 shrink-0 rounded-full shadow-[0_25px_60px_rgba(0,0,0,0.7)]">
+                <div className={cx('absolute inset-0', player.isPlaying && 'vinyl-spin')}>
+                  <div className="vinyl-grooves" />
+                  <div className="absolute inset-[29%] overflow-hidden rounded-full border border-white/20 shadow-2xl">
+                    <Cover
+                      src={displayCoverArt}
+                      alt={displayAlbum || displayTitle}
+                      rounded="rounded-full"
+                      className="h-full w-full"
+                    />
+                  </div>
+                </div>
+              </div>
+            ) : null}
+            {mode === 'video' && videoLoading ? (
+              <span className="inline-flex items-center gap-2 rounded-full border border-white/10 bg-black/35 px-3.5 py-2 text-xs font-semibold text-white/85 backdrop-blur-2xl">
+                <Loader2 size={14} className="animate-spin text-[var(--accent)]" /> Finding official video…
+              </span>
+            ) : null}
+            {mode === 'video' && !videoLoading && !videoStreamUrl ? (
+              <span className="inline-flex max-w-xs items-center gap-2 rounded-full border border-white/10 bg-black/45 px-3.5 py-2 text-xs font-semibold text-white/80 backdrop-blur-2xl">
+                <MonitorPlay size={14} /> {videoError || 'Music video unavailable'}
+              </span>
+            ) : null}
+          </div>
+
+          {/* Bottom track + scrubber + transport + utilities */}
+          <div className="flex flex-shrink-0 flex-col gap-3 px-5 pb-3">
+            {/* Compact track row */}
+            <div className="flex items-center gap-3">
+              <div className="h-12 w-12 flex-shrink-0 overflow-hidden rounded-lg border border-white/15 shadow-xl">
+                <Cover
+                  src={displayCoverArt}
+                  alt={displayAlbum || displayTitle}
+                  rounded="rounded-lg"
+                  className="h-12 w-12"
+                />
+              </div>
+              <div className="min-w-0 flex-1">
+                <p className="truncate text-[15px] font-bold leading-tight text-white">{displayTitle}</p>
+                <p className="mt-0.5 truncate text-xs font-medium text-white/65">{displayArtist}</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => toggleLike(track.id)}
+                aria-label={liked ? 'Remove from Liked' : 'Add to Liked'}
+                aria-pressed={liked}
+                className="flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-full bg-emerald-500 text-black shadow-lg transition-transform duration-200 active:scale-[0.97]"
+              >
+                {liked ? <Check size={18} strokeWidth={3} /> : <Heart size={17} fill="currentColor" />}
+              </button>
+            </div>
+
+            {/* Full-width scrubber */}
+            <div>
+              <input
+                type="range"
+                className="range canvas-range"
+                min={0}
+                max={Math.max(1, duration)}
+                step={0.1}
+                value={Math.min(scrubTime, Math.max(1, duration))}
+                disabled={duration <= 0}
+                onChange={(event) => {
+                  const value = Number(event.target.value);
+                  if (videoActive && videoRef.current) {
+                    videoRef.current.currentTime = value;
+                  } else {
+                    seekTo(value);
+                  }
+                }}
+                aria-label="Seek"
+                style={{ '--p': `${effectiveProgress}%` } as CSSProperties}
+              />
+              <div className="tabular-nums mt-1 flex items-center justify-between text-[11px] font-semibold text-white/70">
+                <span>{formatTime(scrubTime)}</span>
+                <span>
+                  {duration > 0 ? `-${formatTime(Math.max(0, duration - scrubTime))}` : '--:--'}
+                </span>
+              </div>
+            </div>
+
+            {/* Spotify transport row */}
+            <div className="flex items-center justify-between gap-2">
+              <button
+                type="button"
+                onClick={toggleShuffle}
+                aria-label={player.shuffle ? 'Shuffle on' : 'Shuffle off'}
+                aria-pressed={player.shuffle}
+                className={cx(
+                  'flex h-10 w-10 items-center justify-center rounded-full transition-transform duration-200 active:scale-[0.97]',
+                  player.shuffle ? 'text-emerald-400' : 'text-white/70',
+                )}
+              >
+                <Shuffle size={19} />
+              </button>
+              <button
+                type="button"
+                onClick={previous}
+                aria-label="Previous track"
+                className="flex h-11 w-11 items-center justify-center rounded-full text-white transition-transform duration-200 active:scale-[0.97]"
+              >
+                <SkipBack size={27} fill="currentColor" />
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  if (videoActive) toggleVideoPlay();
+                  else togglePlay();
+                }}
+                aria-label={
+                  videoActive ? (videoPlaying ? 'Pause video' : 'Play video') : player.isPlaying ? 'Pause' : 'Play'
+                }
+                className="flex h-16 w-16 flex-shrink-0 items-center justify-center rounded-full bg-white text-black shadow-[0_14px_38px_rgba(0,0,0,0.55)] transition-transform duration-200 active:scale-[0.97]"
+              >
+                {videoActive ? (
+                  videoPlaying ? (
+                    <Pause size={28} fill="currentColor" />
+                  ) : (
+                    <Play size={28} fill="currentColor" className="translate-x-[2px]" />
+                  )
+                ) : player.isPlaying ? (
+                  <Pause size={28} fill="currentColor" />
+                ) : (
+                  <Play size={28} fill="currentColor" className="translate-x-[2px]" />
+                )}
+              </button>
+              <button
+                type="button"
+                onClick={() => next(false)}
+                aria-label="Next track"
+                className="flex h-11 w-11 items-center justify-center rounded-full text-white transition-transform duration-200 active:scale-[0.97]"
+              >
+                <SkipForward size={27} fill="currentColor" />
+              </button>
+              <button
+                type="button"
+                onClick={cycleRepeat}
+                title={`Repeat: ${player.repeat}`}
+                aria-label={`Repeat: ${player.repeat}`}
+                aria-pressed={player.repeat !== 'off'}
+                className={cx(
+                  'relative flex h-10 w-10 items-center justify-center rounded-full transition-transform duration-200 active:scale-[0.97]',
+                  player.repeat !== 'off' ? 'text-emerald-400' : 'text-white/70',
+                )}
+              >
+                <Repeat size={19} />
+                {player.repeat === 'one' ? (
+                  <span className="pointer-events-none absolute right-0.5 top-0.5 flex h-[14px] min-w-[14px] items-center justify-center rounded-full bg-emerald-500 px-1 text-[9px] font-extrabold leading-none text-black">
+                    1
+                  </span>
+                ) : null}
+              </button>
+            </div>
+
+            {/* Bottom utility row: video/canvas toggle left, share + queue right */}
+            <div className="flex items-center justify-between px-0.5">
+              <button
+                type="button"
+                onClick={() => switchMode(mode === 'video' ? 'lyrics' : 'video')}
+                aria-label={mode === 'video' ? 'Switch to Canvas' : 'Switch to Music Video'}
+                aria-pressed={mode === 'video'}
+                className={cx(
+                  'flex h-9 w-9 items-center justify-center rounded-full border transition-all duration-200 active:scale-[0.97]',
+                  mode === 'video'
+                    ? 'border-emerald-300/40 bg-emerald-500 text-black'
+                    : 'border-white/10 bg-black/25 text-white/80 backdrop-blur-2xl',
+                )}
+              >
+                {mode === 'video' ? <Disc3 size={17} /> : <MonitorPlay size={17} />}
+              </button>
+              <div className="flex items-center gap-1.5 text-white/80">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShareError(null);
+                    setModal('share');
+                  }}
+                  aria-label="Share story card"
+                  className="flex h-9 w-9 items-center justify-center rounded-full border border-white/10 bg-black/25 backdrop-blur-2xl transition-transform duration-200 active:scale-[0.97]"
+                >
+                  <Share2 size={17} />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setQueueSheetOpen(true)}
+                  aria-label="Open queue"
+                  aria-haspopup="dialog"
+                  className="flex h-9 w-9 items-center justify-center rounded-full border border-white/10 bg-black/25 backdrop-blur-2xl transition-transform duration-200 active:scale-[0.97]"
+                >
+                  <ListMusic size={17} />
+                </button>
+              </div>
+            </div>
+          </div>
+
+          {/* Peek-up Lyrics Card: tap or swipe up to expand */}
+          <div
+            role="button"
+            tabIndex={0}
+            aria-label="Open lyrics card"
+            data-no-swipe
+            onClick={() => setMobileLyricsOpen(true)}
+            onKeyDown={(event) => {
+              if (event.key === 'Enter' || event.key === ' ') {
+                event.preventDefault();
+                setMobileLyricsOpen(true);
+              }
+            }}
+            onTouchStart={(event) => {
+              peekTouchStartY.current = event.touches[0]?.clientY ?? null;
+            }}
+            onTouchEnd={(event) => {
+              const start = peekTouchStartY.current;
+              peekTouchStartY.current = null;
+              if (start == null) return;
+              const end = event.changedTouches[0]?.clientY ?? start;
+              if (start - end > 18) setMobileLyricsOpen(true);
+            }}
+            className="peek-lyrics-card flex flex-shrink-0 cursor-pointer items-center justify-between rounded-t-2xl bg-zinc-800/90 px-4 py-3 backdrop-blur-xl transition-transform duration-200 active:scale-[0.99]"
+          >
+            <span className="flex items-center gap-2 text-sm font-bold text-white">
+              <Mic2 size={15} className="text-white/60" /> Lyrics
+            </span>
+            <span className="flex items-center gap-0.5 text-white/75">
+              <button
+                type="button"
+                onClick={(event) => {
+                  event.stopPropagation();
+                  openLyricShare();
+                }}
+                disabled={quoteSource.length === 0}
+                aria-label="Share lyrics"
+                className="flex h-8 w-8 items-center justify-center rounded-full transition-transform duration-200 active:scale-[0.97] disabled:opacity-35"
+              >
+                <Share2 size={16} />
+              </button>
+              <button
+                type="button"
+                onClick={(event) => {
+                  event.stopPropagation();
+                  setMobileLyricsOpen(true);
+                }}
+                aria-label="Expand lyrics"
+                className="flex h-8 w-8 items-center justify-center rounded-full transition-transform duration-200 active:scale-[0.97]"
+              >
+                <Maximize2 size={16} />
+              </button>
+            </span>
+          </div>
         </div>
       ) : (
         <div className="scroll-area relative z-10 flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-4 py-3 md:mx-auto md:grid md:max-w-6xl md:grid-cols-2 md:items-center md:gap-12 md:px-8 md:py-6">
@@ -1416,7 +1822,7 @@ export function FullScreenPlayer() {
       {/* ===== Manual LRCLIB search modal ===== */}
       {modal === 'search' ? (
         <div
-          className="absolute inset-0 z-40 flex items-end justify-center bg-black/70 p-3 backdrop-blur-sm sm:items-center sm:p-6"
+          className="animate-overlay-in absolute inset-0 z-40 flex items-end justify-center bg-black/70 p-3 backdrop-blur-sm sm:items-center sm:p-6"
           role="dialog"
           aria-modal="true"
           aria-label="Search lyrics manually"
@@ -1524,7 +1930,7 @@ export function FullScreenPlayer() {
       {/* ===== Clean (unbranded) Share Story Card modal ===== */}
       {modal === 'share' ? (
         <div
-          className="absolute inset-0 z-40 flex items-end justify-center overflow-y-auto bg-black/75 p-3 backdrop-blur-sm sm:items-center sm:p-6"
+          className="animate-overlay-in absolute inset-0 z-40 flex items-end justify-center overflow-y-auto bg-black/75 p-3 backdrop-blur-sm sm:items-center sm:p-6"
           role="dialog"
           aria-modal="true"
           aria-label="Share card"
@@ -1573,7 +1979,7 @@ export function FullScreenPlayer() {
       {/* ===== Lyric quote share modal: 1–3 consecutive lines, style + ratio, no branding ===== */}
       {modal === 'lyric-share' ? (
         <div
-          className="absolute inset-0 z-40 flex items-end justify-center overflow-y-auto bg-black/75 p-3 backdrop-blur-sm sm:items-center sm:p-6"
+          className="animate-overlay-in absolute inset-0 z-40 flex items-end justify-center overflow-y-auto bg-black/75 p-3 backdrop-blur-sm sm:items-center sm:p-6"
           role="dialog"
           aria-modal="true"
           aria-label="Share lyric quote"
@@ -1738,7 +2144,7 @@ export function FullScreenPlayer() {
       {/* ===== Add / Paste Custom Lyrics modal ===== */}
       {modal === 'custom' ? (
         <div
-          className="absolute inset-0 z-40 flex items-end justify-center bg-black/70 p-3 backdrop-blur-sm sm:items-center sm:p-6"
+          className="animate-overlay-in absolute inset-0 z-40 flex items-end justify-center bg-black/70 p-3 backdrop-blur-sm sm:items-center sm:p-6"
           role="dialog"
           aria-modal="true"
           aria-label="Add or paste custom lyrics"
@@ -1835,7 +2241,7 @@ export function FullScreenPlayer() {
                 type="button"
                 onClick={togglePlay}
                 aria-label={player.isPlaying ? 'Pause' : 'Play'}
-                className="flex h-12 w-12 flex-shrink-0 items-center justify-center rounded-full bg-[var(--accent)] text-[var(--accent-contrast)] shadow-xl transition-transform hover:scale-105 active:scale-95"
+                className="flex h-12 w-12 flex-shrink-0 items-center justify-center rounded-full bg-[var(--accent)] text-[var(--accent-contrast)] shadow-xl transition-transform hover:scale-105 active:scale-[0.97]"
               >
                 {player.isPlaying ? (
                   <Pause size={20} fill="currentColor" />
@@ -1850,6 +2256,340 @@ export function FullScreenPlayer() {
               <IconButton label="Close karaoke mode" onClick={() => setKaraoke(false)}>
                 <ChevronDown size={19} />
               </IconButton>
+            </div>
+          </div>
+        </div>
+      ) : null}
+
+      {/* ===== Mobile: expanded scrollable lyrics card (peek-up sheet) ===== */}
+      {isMobilePlayer && track && mobileLyricsOpen ? (
+        <div
+          className="animate-overlay-in absolute inset-0 z-30 flex flex-col justify-end bg-black/45 backdrop-blur-sm"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Lyrics card"
+          data-no-swipe
+          onClick={() => setMobileLyricsOpen(false)}
+        >
+          <div
+            className="animate-sheet-up flex h-[92%] w-full flex-col overflow-hidden rounded-t-3xl border-t border-white/10 bg-zinc-950/92 shadow-[0_-24px_80px_rgba(0,0,0,0.75)] backdrop-blur-2xl saturate-150"
+            onClick={(event) => event.stopPropagation()}
+            data-no-swipe
+          >
+            <div
+              className="flex flex-shrink-0 flex-col items-center pt-2.5"
+              onTouchStart={(event) => {
+                lyricsSheetDragStartY.current = event.touches[0]?.clientY ?? null;
+              }}
+              onTouchEnd={(event) => {
+                const start = lyricsSheetDragStartY.current;
+                lyricsSheetDragStartY.current = null;
+                if (start == null) return;
+                const end = event.changedTouches[0]?.clientY ?? start;
+                if (end - start > 60) setMobileLyricsOpen(false);
+              }}
+            >
+              <div className="h-1 w-10 rounded-full bg-white/25" aria-hidden="true" />
+            </div>
+            <div className="flex flex-shrink-0 items-center justify-between gap-2 px-4 pb-2 pt-2">
+              <div className="min-w-0">
+                <p className="text-[10px] font-bold uppercase tracking-[0.2em] text-white/45">Lyrics</p>
+                <p className="truncate text-sm font-bold text-white">{displayTitle}</p>
+              </div>
+              <div className="flex flex-shrink-0 items-center gap-0.5 text-white/75">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileLyricsOpen(false);
+                    setKaraoke(true);
+                  }}
+                  aria-label="Open karaoke mode"
+                  className="flex h-9 w-9 items-center justify-center rounded-full bg-white/5 transition-transform duration-200 active:scale-[0.97]"
+                >
+                  <Maximize2 size={17} />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileLyricsOpen(false);
+                    openLyricShare();
+                  }}
+                  disabled={quoteSource.length === 0}
+                  aria-label="Share lyric quote"
+                  className="flex h-9 w-9 items-center justify-center rounded-full bg-white/5 transition-transform duration-200 active:scale-[0.97] disabled:opacity-35"
+                >
+                  <Share2 size={17} />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setMobileLyricsOpen(false)}
+                  aria-label="Close lyrics"
+                  className="flex h-9 w-9 items-center justify-center rounded-full bg-white/5 transition-transform duration-200 active:scale-[0.97]"
+                >
+                  <ChevronDown size={20} />
+                </button>
+              </div>
+            </div>
+            <div className="relative flex min-h-0 flex-1 flex-col px-1 pb-[max(env(safe-area-inset-bottom),16px)]">
+              {status === 'loading' ? (
+                <div className="flex flex-1 flex-col items-center justify-center gap-3 text-white/60">
+                  <Loader2 size={24} className="animate-spin text-[var(--accent)]" />
+                  <p className="text-xs">Looking up lyrics for {displayTitle}...</p>
+                </div>
+              ) : (
+                <LyricsView
+                  lyrics={status === 'ready' ? lyrics : null}
+                  currentTime={player.currentTime}
+                  onSeek={lyrics?.type === 'lrc' ? seekTo : undefined}
+                  size="full"
+                />
+              )}
+            </div>
+          </div>
+        </div>
+      ) : null}
+
+      {/* ===== Mobile: frosted ••• action sheet ===== */}
+      {isMobilePlayer && track && mobileSheet ? (
+        <div
+          className="animate-overlay-in absolute inset-0 z-40 flex items-end justify-center bg-black/55 backdrop-blur-sm"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Track actions"
+          data-no-swipe
+          onClick={() => setMobileSheet(false)}
+        >
+          <div
+            className="animate-sheet-up flex w-full max-w-md flex-col overflow-hidden rounded-t-3xl border border-b-0 border-white/10 bg-zinc-900/85 pb-[max(env(safe-area-inset-bottom),12px)] shadow-[0_-24px_80px_rgba(0,0,0,0.75)] backdrop-blur-2xl saturate-150"
+            onClick={(event) => event.stopPropagation()}
+            data-no-swipe
+          >
+            <div className="flex flex-col items-center pt-2.5">
+              <div className="h-1 w-10 rounded-full bg-white/25" aria-hidden="true" />
+            </div>
+            <div className="flex items-center gap-3 px-4 pb-3 pt-2">
+              <div className="h-11 w-11 flex-shrink-0 overflow-hidden rounded-xl border border-white/10">
+                <Cover
+                  src={displayCoverArt}
+                  alt={displayAlbum || displayTitle}
+                  rounded="rounded-xl"
+                  className="h-11 w-11"
+                />
+              </div>
+              <div className="min-w-0 flex-1">
+                <p className="truncate text-sm font-bold text-white">{displayTitle}</p>
+                <p className="truncate text-xs text-white/60">{displayArtist}</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setMobileSheet(false)}
+                aria-label="Close actions"
+                className="flex h-8 w-8 items-center justify-center rounded-full bg-white/10 text-white/80 transition-transform duration-200 active:scale-[0.97]"
+              >
+                <X size={16} />
+              </button>
+            </div>
+            <div className="flex flex-col gap-0.5 px-2 pb-2">
+              <button
+                type="button"
+                className={mobileSheetItemClass}
+                disabled={downloading}
+                onClick={() => {
+                  setMobileSheet(false);
+                  void download(track);
+                }}
+              >
+                <span className={mobileSheetIconClass}>
+                  {downloading ? (
+                    <Loader2 size={16} className="animate-spin text-[var(--accent)]" />
+                  ) : (
+                    <Download size={16} />
+                  )}
+                </span>
+                <span className="flex-1">Download MP3</span>
+                {downloading ? <span className="text-[11px] text-white/50">Preparing…</span> : null}
+              </button>
+              <button
+                type="button"
+                className={mobileSheetItemClass}
+                disabled={offline || caching}
+                onClick={() => {
+                  setMobileSheet(false);
+                  void cache(track);
+                }}
+              >
+                <span className={mobileSheetIconClass}>
+                  {caching ? (
+                    <Loader2 size={16} className="animate-spin text-[var(--accent)]" />
+                  ) : (
+                    <CloudDownload size={16} />
+                  )}
+                </span>
+                <span className="flex-1">Save Offline</span>
+                {offline ? <Check size={16} className="text-emerald-400" /> : null}
+              </button>
+              <button
+                type="button"
+                className={mobileSheetItemClass}
+                aria-pressed={player.studioPolish}
+                onClick={() => {
+                  setStudioPolish(!player.studioPolish);
+                  setMobileSheet(false);
+                }}
+              >
+                <span className={mobileSheetIconClass}>
+                  <Waves size={16} />
+                </span>
+                <span className="flex-1">Studio Polish</span>
+                {player.studioPolish ? <Check size={16} className="text-emerald-400" /> : null}
+              </button>
+              <button
+                type="button"
+                className={cx(mobileSheetItemClass, abActive && 'text-emerald-300')}
+                aria-pressed={abActive}
+                onClick={() => {
+                  cycleABLoop();
+                  setMobileSheet(false);
+                }}
+              >
+                <span className={mobileSheetIconClass}>
+                  <Repeat2 size={16} />
+                </span>
+                <span className="flex-1">A-B Loop</span>
+                {abStart != null ? <span className="text-[11px] font-semibold text-white/50">{abLabel}</span> : null}
+              </button>
+              <button
+                type="button"
+                className={mobileSheetItemClass}
+                aria-pressed={mode === 'video'}
+                onClick={() => {
+                  setMobileSheet(false);
+                  switchMode(mode === 'video' ? 'lyrics' : 'video');
+                }}
+              >
+                <span className={mobileSheetIconClass}>
+                  <MonitorPlay size={16} />
+                </span>
+                <span className="flex-1">Music Video Mode</span>
+                {mode === 'video' ? <Check size={16} className="text-emerald-400" /> : null}
+              </button>
+              <button
+                type="button"
+                className={mobileSheetItemClass}
+                aria-pressed={vinyl}
+                onClick={() => {
+                  setVinyl((current) => !current);
+                  setMobileSheet(false);
+                }}
+              >
+                <span className={mobileSheetIconClass}>
+                  <Disc3 size={16} />
+                </span>
+                <span className="flex-1">8SPINE Vinyl</span>
+                {vinyl ? <Check size={16} className="text-emerald-400" /> : null}
+              </button>
+              <button
+                type="button"
+                className={mobileSheetItemClass}
+                onClick={() => {
+                  setMobileSheet(false);
+                  setShareError(null);
+                  setModal('share');
+                }}
+              >
+                <span className={mobileSheetIconClass}>
+                  <Camera size={16} />
+                </span>
+                <span className="flex-1">Share Story Card</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
+
+      {/* ===== Mobile: queue sheet ===== */}
+      {isMobilePlayer && track && queueSheetOpen ? (
+        <div
+          className="animate-overlay-in absolute inset-0 z-40 flex items-end justify-center bg-black/55 backdrop-blur-sm"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Playback queue"
+          data-no-swipe
+          onClick={() => setQueueSheetOpen(false)}
+        >
+          <div
+            className="animate-sheet-up flex max-h-[76%] w-full max-w-md flex-col overflow-hidden rounded-t-3xl border border-b-0 border-white/10 bg-zinc-900/85 shadow-[0_-24px_80px_rgba(0,0,0,0.75)] backdrop-blur-2xl saturate-150"
+            onClick={(event) => event.stopPropagation()}
+            data-no-swipe
+          >
+            <div className="flex flex-col items-center pt-2.5">
+              <div className="h-1 w-10 rounded-full bg-white/25" aria-hidden="true" />
+            </div>
+            <div className="flex flex-shrink-0 items-center justify-between gap-2 px-4 pb-2 pt-2">
+              <div className="flex items-center gap-2">
+                <ListMusic size={16} className="text-white/60" />
+                <p className="text-sm font-bold text-white">Queue</p>
+                <span className="tabular-nums rounded-full bg-white/10 px-2 py-0.5 text-[10px] font-bold text-white/60">
+                  {player.queue.length}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setQueueSheetOpen(false)}
+                aria-label="Close queue"
+                className="flex h-8 w-8 items-center justify-center rounded-full bg-white/10 text-white/80 transition-transform duration-200 active:scale-[0.97]"
+              >
+                <X size={16} />
+              </button>
+            </div>
+            <div className="scroll-area min-h-0 flex-1 px-2 pb-[max(env(safe-area-inset-bottom),14px)] pt-1">
+              {player.queue.length === 0 ? (
+                <p className="px-3 py-6 text-center text-xs text-white/55">
+                  Nothing queued yet. Play a playlist or album to line up tracks.
+                </p>
+              ) : (
+                <div className="flex flex-col gap-0.5">
+                  {player.queue.map((item, index) => {
+                    const active = index === player.queueIndex;
+                    return (
+                      <button
+                        key={`${item.id}-${index}`}
+                        type="button"
+                        onClick={() => {
+                          jumpToQueueIndex(index);
+                          setQueueSheetOpen(false);
+                        }}
+                        aria-current={active ? 'true' : undefined}
+                        className={cx(
+                          'flex w-full items-center gap-3 rounded-2xl px-2.5 py-2 text-left transition-colors active:scale-[0.98]',
+                          active ? 'bg-white/10' : 'hover:bg-white/5',
+                        )}
+                      >
+                        <Cover
+                          src={item.coverArt}
+                          alt={item.album || item.title}
+                          rounded="rounded-lg"
+                          className="h-10 w-10"
+                        />
+                        <span className="min-w-0 flex-1">
+                          <span
+                            className={cx(
+                              'block truncate text-[13px] font-semibold',
+                              active ? 'text-emerald-400' : 'text-white',
+                            )}
+                          >
+                            {sanitizeTrack(item).title}
+                          </span>
+                          <span className="block truncate text-[11px] text-white/55">
+                            {sanitizeTrack(item).artist}
+                          </span>
+                        </span>
+                        {active ? <span className="h-1.5 w-1.5 flex-shrink-0 rounded-full bg-emerald-400" /> : null}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
             </div>
           </div>
         </div>

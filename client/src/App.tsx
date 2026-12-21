@@ -72,7 +72,7 @@ export function App() {
                 ? `profile-${profilePage.type}-${profilePage.id ?? (profilePage.type === 'artist' ? profilePage.name : profilePage.title)}`
                 : `view-${activeView}`
             }
-            className="animate-fade-slide-up"
+            className="animate-page-enter"
           >
             {profilePage ? <ProfilePage page={profilePage} /> : <ActiveView view={activeView} />}
           </div>

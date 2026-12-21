@@ -47,7 +47,12 @@ export function IconButton({ label, active, small, children, className, ...rest 
       title={label}
       aria-label={label}
       aria-pressed={active}
-      className={cx('icon-btn', small && 'icon-btn-sm', active && 'active', className)}
+      className={cx(
+        'icon-btn active:scale-[0.97]',
+        small && 'icon-btn-sm',
+        active && 'active',
+        className,
+      )}
       {...rest}
     >
       {children}
