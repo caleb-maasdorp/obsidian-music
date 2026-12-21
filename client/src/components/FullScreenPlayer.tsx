@@ -656,14 +656,19 @@ export function FullScreenPlayer() {
       {/* Adaptive color background derived from the album art */}
       {track ? (
         <div className="pointer-events-none absolute inset-0 overflow-hidden" aria-hidden="true">
-          <div className="fs-orb fs-orb-a left-[-18%] top-[-16%] h-[62vh] w-[62vh]" style={orbStyle.a} />
-          <div className="fs-orb fs-orb-b right-[-20%] top-[2%] h-[56vh] w-[56vh]" style={orbStyle.b} />
-          <div className="fs-orb fs-orb-c bottom-[-22%] left-[8%] h-[58vh] w-[58vh]" style={orbStyle.c} />
+          <div className="absolute inset-0 opacity-70">
+            <div className="fs-orb fs-orb-a left-[-18%] top-[-16%] h-[62vh] w-[62vh]" style={orbStyle.a} />
+            <div className="fs-orb fs-orb-b right-[-20%] top-[2%] h-[56vh] w-[56vh]" style={orbStyle.b} />
+            <div className="fs-orb fs-orb-c bottom-[-22%] left-[8%] h-[58vh] w-[58vh]" style={orbStyle.c} />
+            <div
+              className="fs-orb fs-orb-c bottom-[-10%] right-[2%] h-[42vh] w-[42vh] [animation-delay:-8s]"
+              style={orbStyle.d}
+            />
+          </div>
           <div
-            className="fs-orb fs-orb-c bottom-[-10%] right-[2%] h-[42vh] w-[42vh] [animation-delay:-8s]"
-            style={orbStyle.d}
+            className="absolute inset-0 bg-black/45 backdrop-blur-3xl"
+            style={{ WebkitBackdropFilter: 'blur(45px)', backdropFilter: 'blur(45px)' }}
           />
-          <div className="fs-frost absolute inset-0" />
           <div
             className="absolute inset-0"
             style={{
@@ -939,21 +944,32 @@ export function FullScreenPlayer() {
                 </div>
               </div>
 
-              <div className="flex flex-shrink-0 flex-wrap items-center justify-center gap-2 px-3 pb-2 pt-3">
+              <div className="flex flex-shrink-0 items-center justify-center gap-2 px-3 py-2">
                 <LyricsSourceNote lyrics={status === 'ready' ? lyrics : null} />
                 {status === 'loading' ? (
                   <span className="inline-flex items-center gap-1.5 text-[11px] text-[var(--text-muted)]">
                     <Loader2 size={12} className="animate-spin text-[var(--accent)]" /> Searching LRCLIB...
                   </span>
                 ) : null}
-                <button type="button" className="btn btn-sm" onClick={openManualSearch}>
+                <button type="button" className="btn btn-xs" onClick={openManualSearch}>
                   <Search size={11} /> Search Lyrics
                 </button>
                 <button type="button" className="btn btn-xs" onClick={openCustomLyrics}>
                   <Pencil size={11} /> Custom Lyrics
                 </button>
               </div>
-              <div className="min-h-0 flex-1">
+              <div
+                className="min-h-0 flex-1"
+                style={
+                  status === 'ready' && lyrics?.type === 'lrc'
+                    ? {
+                        WebkitMaskImage:
+                          'linear-gradient(to bottom, transparent 0%, black 12%, black 88%, transparent 100%)',
+                        maskImage: 'linear-gradient(to bottom, transparent 0%, black 12%, black 88%, transparent 100%)',
+                      }
+                    : undefined
+                }
+              >
                 {status === 'loading' ? (
                   <div className="flex h-full flex-col items-center justify-center gap-3 text-[var(--text-muted)]">
                     <Loader2 size={26} className="animate-spin text-[var(--accent)]" />
@@ -1145,8 +1161,8 @@ export function FullScreenPlayer() {
                 </IconButton>
               </div>
 
-              {/* Studio tools: A-B loop, Studio Polish, Share Card */}
-              <div className="mt-2 flex flex-wrap items-center justify-center gap-1.5">
+              {/* Studio tools: A-B loop, Studio Polish, Share Card — one compact row */}
+              <div className="mt-2 flex items-center justify-center gap-2 text-xs">
                 <button
                   type="button"
                   onClick={cycleABLoop}
@@ -1188,7 +1204,7 @@ export function FullScreenPlayer() {
                 </button>
               </div>
 
-              <div className="mx-auto mt-2 flex w-full max-w-xs items-center gap-2.5">
+              <div className="mx-auto mt-2 hidden w-full max-w-xs items-center gap-2.5 sm:flex">
                 <button
                   type="button"
                   onClick={toggleMute}
