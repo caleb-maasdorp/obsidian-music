@@ -135,6 +135,21 @@ export function RightPanel() {
               <p className="truncate text-xs text-[var(--text-muted)]">{track.artist}</p>
             </div>
             <LyricsSourceNote lyrics={lyrics} />
+
+          {lyrics?.source === 'genius' && lyrics?.geniusCredits && (
+            <div className="flex items-center gap-2 text-[10px] text-[var(--text-faint)] mt-1">
+              {lyrics?.geniusCredits?.producers?.length
+                ? (
+                  <span>Prod: {lyrics.geniusCredits.producers.join(', ')}</span>
+                )
+                : null}
+              {lyrics?.geniusCredits?.writers?.length
+                ? (
+                  <span>Wrt: {lyrics.geniusCredits.writers.join(', ')}</span>
+                )
+                : null}
+            </div>
+          )}
           </div>
 
           {status === 'loading' ? (

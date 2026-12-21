@@ -73,6 +73,7 @@ import {
   isJunkAlbum,
   parseTrackMetadata,
 } from './lib/metadata.ts';
+import { searchGenius, fetchGeniusLyricsAndCredits, type GeniusCredits } from './lib/genius.ts';
 import {
   prepareTaggedDownload,
   fetchRemoteAudio,
@@ -915,6 +916,24 @@ app.get('/api/discover/albums', async (req: Request, res: Response) => {
   }
 });
 
+// ===== Genius Lyrics Search =====
+
+app.get('/api/genius/search', async (req: Request, res: Response) => {
+  const query = queryString(req.query.q);
+  if (!query) {
+    res.json({ results: [], source: 'genius' });
+    return;
+  }
+  try {
+    const results = await searchGenius(query);
+    res.setHeader('Cache-Control', 'public, max-age=300');
+    res.json({ results, source: 'genius' });
+  } catch (error) {
+    console.error('[genius] search failed:', error);
+    res.status(502).json({ error: 'Genius search failed', results: [] });
+  }
+});
+
 app.get('/api/discover/artist-albums', async (req: Request, res: Response) => {
   const artist = queryString(req.query.artist);
   const limit = clampInt(req.query.limit, 8, 1, 30);
@@ -1667,6 +1686,31 @@ async function handleDownload(req: Request, res: Response): Promise<void> {
     // Tier 3: lrclib.net lyrics when the client did not supply any.
     if (!lyrics && title && artist) {
       lyrics = await fetchLrclibLyrics(title, artist).catch(() => '');
+    }
+
+    // Tier 4: Genius lyrics & credits fallback when LRCLIB has no match.
+    if (!lyrics && title && artist) {
+      const geniusRecs = await searchGenius(`${title} ${artist}`).catch(() => []);
+      if (geniusRecs.length > 0) {
+        // Use the first match
+        const songUrl = geniusRecs[0].url;
+        let geniusResult = await fetchGeniusLyricsAndCredits(songUrl);
+        if (!geniusResult.plainLyrics.trim()) {
+          geniusResult = { lyrics: '', plainLyrics: '', credits: {} as GeniusCredits };
+        }
+        const { plainLyrics, credits } = geniusResult;
+        // Store plain lyrics and credits info in the download metadata
+        // We'll embed the plain lyrics and mark it as Genius source
+        // Attach credits to the prepared buffer headers for client consumption
+        if (plainLyrics.trim()) {
+          lyrics = plainLyrics;
+          // Store credits in custom headers for the client
+          res.setHeader('x-genius-producers', JSON.stringify(credits.producers ?? []));
+          res.setHeader('x-genius-writers', JSON.stringify(credits.writers ?? []));
+          res.setHeader('x-genius-album', JSON.stringify(credits.album ?? ''));
+          res.setHeader('x-genius-release-date', JSON.stringify(credits.release_date ?? ''));
+        }
+      }
     }
 
     const prepared = await prepareTaggedDownload(audio, {

@@ -52,7 +52,14 @@ export interface LyricsData {
   /** Parsed, time-sorted lines. Present when `type === 'lrc'`. */
   lines?: LyricsLine[];
   lastUpdated: number;
-  source?: 'lrclib' | 'embedded' | 'manual';
+  source?: 'lrclib' | 'embedded' | 'manual' | 'genius';
+  /** Optional Genius credits when source is 'genius'. */
+  geniusCredits?: {
+    producers?: string[];
+    writers?: string[];
+    album?: string | null;
+    release_date?: string | null;
+  };
 }
 
 export interface Track {

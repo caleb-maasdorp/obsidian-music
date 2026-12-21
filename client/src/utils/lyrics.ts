@@ -138,7 +138,21 @@ export async function getLyricsForTrack(track: Track): Promise<LyricsData | null
         timeoutMs: 15000,
       });
       const best = pickBestResult(data.results ?? [], track);
-      if (!best) return null;
+      if (!best) {
+        // Fallback to Genius if LRCLIB has no results
+        try {
+          const geniusData = await apiJson<{ results: any }>(`/api/genius/search?q=${encodeURIComponent(track.title)} ${encodeURIComponent(track.artist)}`, {
+            timeoutMs: 15000,
+          });
+          if (geniusData?.results?.length) {
+            // Use first result - client will handle manual selection later
+            return { type: 'plain', text: 'Genius lyrics lookup available in manual search', lastUpdated: Date.now(), source: 'genius' };
+          }
+        } catch {
+          // Genius fallback failed, continue with missing lyrics
+        }
+        return null;
+      }
 
       let lyrics: LyricsData;
       if (best.instrumental && !best.syncedLyrics && !best.plainLyrics) {

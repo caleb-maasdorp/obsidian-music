@@ -32,6 +32,7 @@ import {
   VolumeX,
   Waves,
   X,
+  Dna,
 } from 'lucide-react';
 import { apiJson, getErrorMessage, proxyUrl } from '../api/base';
 import { useDownloadTrack, useOfflineCacheTrack, useTrackLyrics } from '../hooks';
@@ -219,6 +220,7 @@ export function FullScreenPlayer() {
   const [closing, setClosing] = useState(false);
   const [enrichment, setEnrichment] = useState<EnrichedMetadata | null>(null);
   const [palette, setPalette] = useState<string[]>(() => fallbackPalette('obsidian'));
+  const [manualSource, setManualSource] = useState<'lrclib' | 'genius'>('lrclib');
   const track = player.currentTrack;
   // Official studio metadata resolved from iTunes overrides dirty upload metadata
   // for every visible surface (title/artist/album/cover, share cards, video search).
@@ -645,15 +647,23 @@ export function FullScreenPlayer() {
     setManualLoading(true);
     setManualError(null);
     setManualSearched(false);
+    setManualResults([]);
     try {
       const params = new URLSearchParams();
       if (manualTrack.trim()) params.set('track', manualTrack.trim());
       if (manualArtist.trim()) params.set('artist', manualArtist.trim());
       if (manualAlbum.trim()) params.set('album', manualAlbum.trim());
       if (track?.duration && track.duration > 0) params.set('duration', String(Math.round(track.duration)));
-      const data = await apiJson<{ results?: LrclibRow[] }>(`/api/lrclib/search?${params.toString()}`, {
-        timeoutMs: 20000,
-      });
+      let data: { results?: any } | undefined;
+      if (manualSource === 'genius') {
+        data = await apiJson<{ results: any }>(`/api/genius/search?${params.toString()}`, {
+          timeoutMs: 20000,
+        });
+      } else {
+        data = await apiJson<{ results?: LrclibRow[] }>(`/api/lrclib/search?${params.toString()}`, {
+          timeoutMs: 20000,
+        });
+      }
       setManualResults(data.results ?? []);
       setManualSearched(true);
     } catch (error) {
@@ -1865,12 +1875,27 @@ export function FullScreenPlayer() {
             <div className="mt-3 flex items-center gap-2">
               <button
                 type="button"
-                className="btn btn-primary btn-sm"
+                className={`
+                  btn btn-outline btn-xs
+                  ${manualSource === 'lrclib' ? 'bg-[var(--accent-soft)] text-[var(--accent)]' : ''}
+                  ${manualSource === 'genius' ? 'bg-[var(--surface-3)] text-[var(--text)]' : ''}
+                `}
+                onClick={handleManualSearch}
                 disabled={manualLoading}
-                onClick={() => void handleManualSearch()}
               >
-                {manualLoading ? <Loader2 size={14} className="animate-spin" /> : <Search size={14} />}
-                Search LRCLIB
+                <Search size={12} /> LRCLIB
+              </button>
+              <button
+                type="button"
+                className={`
+                  btn btn-outline btn-xs
+                  ${manualSource === 'genius' ? 'bg-[var(--accent-soft)] text-[var(--accent)]' : ''}
+                  ${manualSource === 'lrclib' ? 'bg-[var(--surface-3)] text-[var(--text)]' : ''}
+                `}
+                onClick={() => setManualSource('genius')}
+                disabled={manualLoading}
+              >
+                <Dna size={12} /> Genius
               </button>
               {manualError ? <span className="text-xs text-red-300">{manualError}</span> : null}
             </div>

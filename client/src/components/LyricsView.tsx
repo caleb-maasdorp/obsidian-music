@@ -23,8 +23,14 @@ export function LyricsView({ lyrics, currentTime, onSeek, size = 'full' }: Lyric
   const activeRef = useRef<HTMLButtonElement | null>(null);
   const lastActiveRef = useRef<number>(-2);
 
-  const lines = useMemo(() => (lyrics?.type === 'lrc' ? lyrics.lines ?? [] : []), [lyrics]);
-  const activeIndex = useMemo(() => findActiveLyricIndex(lines, currentTime), [lines, currentTime]);
+  const lines = useMemo(
+    () => (lyrics?.type === 'lrc' ? lyrics.lines ?? [] : []),
+    [lyrics]
+  );
+  const activeIndex = useMemo(
+    () => findActiveLyricIndex(lines, currentTime),
+    [lines, currentTime]
+  );
 
   useEffect(() => {
     lastActiveRef.current = -2;
@@ -101,12 +107,53 @@ export function LyricsView({ lyrics, currentTime, onSeek, size = 'full' }: Lyric
     );
   }
 
+  // For plain lyrics (including Genius plain lyrics), display with section headers
+  const plainText = lyrics.text;
+  const linesFromPlain = plainText
+    .split('\n')
+    .filter((line) => line.trim())
+    .map((line) => {
+      // Check if line is a section header like [Verse], [Chorus], etc.
+      if (/^\[(.+)\]$/.test(line)) {
+        return { isHeader: true, text: line };
+      }
+      return { isHeader: false, text: line };
+    });
+
   return (
     <div className="scroll-area h-full px-3 py-4">
-      <p className="whitespace-pre-line text-[15px] leading-8 text-[var(--text-muted)]">{lyrics.text}</p>
-      {lyrics.source === 'embedded' ? (
-        <p className="mt-4 text-[11px] uppercase tracking-wider text-[var(--text-faint)]">From file tags</p>
-      ) : null}
+      {linesFromPlain.map((line, index) => {
+        if (line.isHeader) {
+          return (
+            <p
+              key={`header-${index}`}
+              className="text-[12px] font-medium text-[var(--text-faint)] mb-2"
+            >
+              {line.text}
+            </p>
+          );
+        }
+        return (
+          <p
+            key={`lyric-${index}`}
+            className="whitespace-pre-line text-[15px] leading-8 text-[var(--text)]"
+          >
+            {line.text}
+          </p>
+        );
+      })}
+      {/* Source badge */}
+      {lyrics.source && (
+        <p
+          className="mt-2 text-[10px] uppercase tracking-wider text-[var(--text-faint)]"
+        >
+          {lyrics.source === 'genius'
+            ? 'Genius'
+            : lyrics.source === 'lrclib'
+            ? 'LRCLIB'
+            : null}
+        </p>
+      )}
     </div>
   );
 }
