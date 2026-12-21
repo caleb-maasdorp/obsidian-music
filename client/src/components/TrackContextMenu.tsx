@@ -1,33 +1,62 @@
 import { useStore } from '../store';
 import { useEffect, useRef, useState } from 'react';
+import type { ReactNode } from 'react';
 import { X } from 'lucide-react';
-import type { Track } from '../types';
-
-interface TrackContextMenuProps {
-  track: Track;
-  x: number;
-  y: number;
-}
 
 /**
  * Spotify-style floating context menu that appears on right-click.
  * Positions itself smartly to avoid clipping off-screen.
  * Renders as a bottom sheet on mobile (< 640px).
+ * Reads the currently open track from the store's contextMenu state.
  */
-export function TrackContextMenu({ track, x, y }: TrackContextMenuProps) {
+export function TrackContextMenu(): ReactNode | null {
+  const { contextMenu, openTrackContextMenu, closeTrackContextMenu } = useStore((state) => state);
   const { openArtistPage, openAlbumPage } = useStore((state) => state);
   const [isMenuOpen, setIsMenuOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
   const docRef = useRef(document);
 
   useEffect(() => {
-    docRef.current = document;
-    setIsMenuOpen(true);
+    if (contextMenu) {
+      setIsMenuOpen(true);
+    } else {
+      setIsMenuOpen(false);
+    }
+
+    // Update position when contextMenu changes
+    if (contextMenu) {
+      const screenWidth = window.innerWidth;
+      const screenHeight = window.innerHeight;
+      const menuWidth = 280;
+      const menuHeight = 420;
+
+      let left = contextMenu.x;
+      let top = contextMenu.y;
+
+      // Adjust if menu would go past right edge
+      if (left + menuWidth > screenWidth) {
+        left = screenWidth - menuWidth;
+      }
+      if (left < 0) left = 0;
+
+      // Adjust if menu would go past bottom edge
+      if (top + menuHeight > screenHeight) {
+        top = screenHeight - menuHeight;
+      }
+      if (top < 0) top = 0;
+
+      // Apply position
+      if (menuRef.current) {
+        menuRef.current.style.left = `${left}px`;
+        menuRef.current.style.top = `${top}px`;
+      }
+    }
 
     // Close on Escape
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
         setIsMenuOpen(false);
+        closeTrackContextMenu();
       }
     };
     docRef.current.addEventListener('keydown', onKeyDown);
@@ -36,6 +65,7 @@ export function TrackContextMenu({ track, x, y }: TrackContextMenuProps) {
     const handleOutsideClick = (event: MouseEvent) => {
       if (menuRef.current && !menuRef.current.contains(event.target as Node)) {
         setIsMenuOpen(false);
+        closeTrackContextMenu();
       }
     };
     docRef.current.addEventListener('click', handleOutsideClick);
@@ -45,37 +75,19 @@ export function TrackContextMenu({ track, x, y }: TrackContextMenuProps) {
       docRef.current?.removeEventListener('keydown', onKeyDown);
       docRef.current?.removeEventListener('click', handleOutsideClick);
     };
-  }, [track]);
+  }, [contextMenu, openTrackContextMenu, closeTrackContextMenu]);
 
   if (!isMenuOpen || !menuRef.current) return null;
 
-  // Smart positioning: never clip off bottom or right edge of screen
-  const screenWidth = window.innerWidth;
-  const screenHeight = window.innerHeight;
-  const menuWidth = 280;
-  const menuHeight = 420;
+  if (!contextMenu) return null;
 
-  let left = x;
-  let top = y;
-
-  // Adjust if menu would go past right edge
-  if (left + menuWidth > screenWidth) {
-    left = screenWidth - menuWidth;
-  }
-  // Ensure not negative
-  if (left < 0) left = 0;
-
-  // Adjust if menu would go past bottom edge
-  if (top + menuHeight > screenHeight) {
-    top = screenHeight - menuHeight;
-  }
-  if (top < 0) top = 0;
+  const { track, x, y } = contextMenu;
 
   return (
     <div
       ref={menuRef}
       className="fixed z-50 bg-zinc-950/95 backdrop-blur-xl border border-white/10 rounded-xl shadow-2xl p-3 w-64 text-xs text-zinc-200 max-h-[80vh] overflow-y-auto animate-fade-in"
-      style={{ left: `${left}px`, top: `${top}px` }}
+      style={{ left: `${x}px`, top: `${y}px` }}
       onClick={(event) => {
         event.stopPropagation();
       }}

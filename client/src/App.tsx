@@ -15,6 +15,7 @@ import { Toast } from './components/Toast';
 import { TopBar } from './components/TopBar';
 import { useAppHeight, useOnlineStatus } from './hooks';
 import { useStore } from './store';
+import { TrackContextMenu } from './components/TrackContextMenu';
 import type { ViewId } from './types';
 
 function ActiveView({ view }: { view: ViewId }) {
@@ -76,6 +77,7 @@ export function App() {
       </main>
 
       <RightPanel />
+      <TrackContextMenu />
 
       <PlayerBar />
       <MobileDock />

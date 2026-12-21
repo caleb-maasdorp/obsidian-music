@@ -57,6 +57,7 @@ export function TrackRow({
   const openAlbumPage = useStore((state) => state.openAlbumPage);
   const addToQueue = useStore((state) => state.addToQueue);
   const playNext = useStore((state) => state.playNext);
+  const openTrackContextMenu = useStore((state) => state.openTrackContextMenu);
 
   const { busyId: downloadBusyId, download } = useDownloadTrack();
   const { busyId: cacheBusyId, cache } = useOfflineCacheTrack();
@@ -113,6 +114,11 @@ export function TrackRow({
 
   const RemoveIcon = removeIcon === 'x' ? X : Trash2;
 
+  const handleContextMenu = (e: React.MouseEvent) => {
+    e.preventDefault();
+    openTrackContextMenu(track, e.clientX, e.clientY);
+  };
+
   return (
     <div
       className={cx(
@@ -120,6 +126,7 @@ export function TrackRow({
         isCurrent ? 'bg-[var(--accent-soft)]' : 'hover:bg-[var(--surface-2)]',
         selected && 'bg-[var(--accent-soft)]',
       )}
+      onContextMenu={handleContextMenu}
     >
       {onToggleSelect ? (
         <button
