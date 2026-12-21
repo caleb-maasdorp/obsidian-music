@@ -78,16 +78,16 @@ export function LyricsView({ lyrics, currentTime, onSeek, size = 'full' }: Lyric
               onClick={() => onSeek?.(Math.max(0, line.time))}
               className={cx(
                 'lyric-line flex items-center select-none',
-                // Active lyric: large bold, left-aligned, scaled up
+                // Active lyric: large, bright white, extra bold, left-aligned, scaled up
                 isActive && 'active',
                 isActive && 'text-left',
-                isActive && 'text-[2xl] sm:text-[3xl] font-bold leading-snug',
-                isActive && 'opacity-100 scale-[1.02]',
-                // Inactive (future) lyric: faded, blurred, left-aligned
-                !isActive && 'opacity-35 blur-[0.6px] hover:opacity-75',
+                isActive && '!text-[2xl] sm:!text-[3xl] !font-extrabold leading-snug',
+                isActive && '!text-white opacity-100 scale-[1.02]',
+                // Inactive (upcoming) lyric: dim white, softly blurred, left-aligned
                 !isActive && 'text-left',
-                // Past lyric: slightly less faded
-                isPast && 'opacity-50',
+                !isActive && 'blur-[0.6px] !text-white/30 hover:!text-white/70',
+                // Past lyric: unblurred but still dim
+                isPast && 'blur-0',
                 size === 'full' && 'md:px-4',
               )}
               aria-current={isActive ? 'true' : undefined}
