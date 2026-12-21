@@ -10,6 +10,7 @@
 import crypto from 'node:crypto';
 import { clampInt, mapLimit, normalizeText, USER_AGENT, type ClientTrack } from './common.ts';
 import { inferAudioFormat } from './download.ts';
+import { parseTrackMetadata } from './metadata.ts';
 
 const AM_API = 'https://api.audiomack.com/v1';
 const AM_CONSUMER_KEY = process.env.AUDIOMACK_CONSUMER_KEY || 'audiomack-web';
@@ -82,12 +83,19 @@ export function audiomackSongToClient(item: Record<string, unknown>, index = 0):
   const id = pickString(item, ['id', 'song_id']);
   const uploader = asRecord(item.uploader);
   const artistRecord = asRecord(item.artist);
-  const title = pickString(item, ['title', 'name']) || 'Untitled';
-  const artist =
+  const rawTitle = pickString(item, ['title', 'name']) || 'Untitled';
+  const rawArtist =
     (typeof item.artist === 'string' ? item.artist.trim() : '') ||
     pickString(artistRecord, ['name']) ||
     pickString(uploader, ['name']) ||
-    'Unknown Artist';
+    '';
+  const parsed = parseTrackMetadata({
+    title: rawTitle,
+    artist: rawArtist,
+    album: pickString(item, ['album']) || 'Single',
+  });
+  const title = parsed.title;
+  const artist = parsed.artist;
   const uploaderSlug = pickString(uploader, ['url_slug']) || pickString(item, ['uploader_slug', 'uploaderSlug']);
   const slug = pickString(item, ['url_slug', 'urlSlug']);
   const href = pickString(item, ['href', 'playerPageHref']);
@@ -101,7 +109,7 @@ export function audiomackSongToClient(item: Record<string, unknown>, index = 0):
     id: `audiomack:${id}`,
     title,
     artist,
-    album: pickString(item, ['album']) || 'Audiomack',
+    album: parsed.album,
     duration: pickNumber(item, ['duration']),
     coverArt: image,
     audioUrl: `/api/audiomack/stream?id=${encodeURIComponent(id)}`,

@@ -254,7 +254,7 @@ export function TrackRow({
               <ListPlus size={15} />
             </IconButton>
             {menuOpen ? (
-              <div className="absolute right-0 top-9 z-30 w-52 rounded-2xl border border-[var(--border-strong)] bg-[var(--surface-solid)] p-1.5 shadow-2xl">
+              <div className="popover-surface absolute right-0 top-9 z-30 w-52 rounded-2xl border border-[var(--border-strong)] bg-[var(--surface-solid)] p-1.5 shadow-2xl">
                 <p className="px-2.5 pb-1 pt-1.5 text-[10px] font-semibold uppercase tracking-wider text-[var(--text-faint)]">
                   Add to playlist
                 </p>
@@ -324,7 +324,7 @@ export function TrackRow({
         >
           <div
             ref={mobileMoreRef}
-            className="w-full max-w-lg rounded-t-3xl border border-white/10 bg-[#101013] p-3 pb-[max(env(safe-area-inset-bottom),16px)] shadow-[0_-24px_70px_rgba(0,0,0,0.7)]"
+            className="animate-fade-slide-up w-full max-w-lg rounded-t-3xl border border-white/10 bg-[#101013] p-3 pb-[max(env(safe-area-inset-bottom),16px)] shadow-[0_-24px_70px_rgba(0,0,0,0.7)]"
             onClick={(event) => event.stopPropagation()}
           >
             <div className="mb-2 flex items-center gap-3 px-2 pt-1">

@@ -6,6 +6,7 @@
  */
 
 import type { SearchResults, Track } from '../types';
+import { sanitizeTrack } from '../utils/metadata';
 import { PLACEHOLDER_COVER } from '../utils/placeholder';
 import { apiJson, resolveApiUrl } from './base';
 
@@ -39,11 +40,11 @@ interface SoundCloudSearchResponse {
 export function normalizeSoundCloudTrack(payload: SoundCloudTrackPayload, fallbackAddedAt = Date.now()): Track {
   const rawId = String(payload.id || payload.sourceId || '');
   const sourceId = payload.sourceId || rawId.replace(/^soundcloud:/, '');
-  return {
+  return sanitizeTrack({
     id: rawId.startsWith('soundcloud:') ? rawId : `soundcloud:${sourceId}`,
     title: payload.title?.trim() || 'Untitled',
     artist: payload.artist?.trim() || 'Unknown Artist',
-    album: payload.album?.trim() || 'SoundCloud Underground',
+    album: payload.album?.trim() || 'Single',
     duration: Number(payload.duration) || 0,
     coverArt: payload.coverArt || PLACEHOLDER_COVER,
     audioUrl: resolveApiUrl(payload.audioUrl || `/api/soundcloud/stream?id=${encodeURIComponent(sourceId)}`),
@@ -54,7 +55,7 @@ export function normalizeSoundCloudTrack(payload: SoundCloudTrackPayload, fallba
     license: payload.license,
     shareUrl: payload.shareUrl,
     addedAt: payload.addedAt ?? fallbackAddedAt,
-  };
+  });
 }
 
 export async function searchSoundCloud(query: string, page = 1, limit = 24): Promise<SearchResults> {

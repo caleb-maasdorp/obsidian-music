@@ -7,6 +7,7 @@
 import { apiJson, resolveApiUrl } from '../api/base';
 import { useStore } from '../store';
 import type { CatalogAlbum, CatalogTrack, Track } from '../types';
+import { sanitizeTrack } from './metadata';
 import { PLACEHOLDER_COVER } from './placeholder';
 
 export interface CatalogTrackInput {
@@ -105,14 +106,12 @@ export async function resolveCatalogTrack(input: CatalogTrackInput): Promise<Tra
     raw.source === 'audiomack' ? 'audiomack' : raw.source === 'youtube' ? 'youtube' : 'soundcloud';
   const sourceId = raw.sourceId || String(raw.id || '').replace(/^[a-z-]+:/, '');
   const rawId = raw.id && raw.id.includes(':') ? raw.id : `${source}:${sourceId}`;
-  const fallbackAlbum =
-    source === 'audiomack' ? 'Audiomack' : source === 'youtube' ? 'YouTube' : 'SoundCloud Underground';
 
-  return {
+  return sanitizeTrack({
     id: rawId,
     title: input.title || raw.title || 'Untitled',
     artist: input.artist || raw.artist || 'Unknown Artist',
-    album: input.album || raw.album || fallbackAlbum,
+    album: input.album || raw.album || 'Single',
     duration: input.duration && input.duration > 0 ? input.duration : Number(raw.duration) || 0,
     trackNumber: input.trackNumber,
     year: input.year ?? raw.year,
@@ -123,7 +122,7 @@ export async function resolveCatalogTrack(input: CatalogTrackInput): Promise<Tra
     sourceId,
     shareUrl: input.shareUrl || raw.shareUrl,
     addedAt: Date.now(),
-  };
+  });
 }
 
 /** Resolves several catalog tracks in parallel and keeps the playable ones in order. */

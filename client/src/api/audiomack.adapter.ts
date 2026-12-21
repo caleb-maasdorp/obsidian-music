@@ -5,6 +5,7 @@
  */
 
 import type { SearchResults, Track } from '../types';
+import { sanitizeTrack } from '../utils/metadata';
 import { apiJson, resolveApiUrl } from './base';
 
 export interface AudiomackTrackPayload {
@@ -27,11 +28,11 @@ export interface AudiomackTrackPayload {
 export function normalizeAudiomackTrack(payload: AudiomackTrackPayload, fallbackAddedAt = Date.now()): Track {
   const rawId = String(payload.id || payload.sourceId || '');
   const sourceId = payload.sourceId || rawId.replace(/^audiomack:/, '');
-  return {
+  return sanitizeTrack({
     id: rawId.startsWith('audiomack:') ? rawId : `audiomack:${sourceId}`,
     title: payload.title?.trim() || 'Untitled',
     artist: payload.artist?.trim() || 'Unknown Artist',
-    album: payload.album?.trim() || 'Audiomack',
+    album: payload.album?.trim() || 'Single',
     duration: Number(payload.duration) || 0,
     coverArt: payload.coverArt || 'https://static.audiomack.com/images/default-icons/avatar-default-1400x1400.png',
     audioUrl: resolveApiUrl(payload.audioUrl || `/api/audiomack/stream?id=${encodeURIComponent(sourceId)}`),
@@ -41,7 +42,7 @@ export function normalizeAudiomackTrack(payload: AudiomackTrackPayload, fallback
     year: payload.year,
     shareUrl: payload.shareUrl,
     addedAt: payload.addedAt ?? fallbackAddedAt,
-  };
+  });
 }
 
 export interface AudiomackSearchResponse {
@@ -108,11 +109,11 @@ export async function searchYouTube(query: string, page = 1, limit = 24): Promis
   const now = Date.now();
   const tracks: Track[] = (data.tracks ?? []).map((item, index): Track => {
     const videoId = (item.sourceId || item.id || '').replace(/^youtube:/, '');
-    return {
+    return sanitizeTrack({
       id: item.id || `youtube:${videoId}`,
       title: item.title?.trim() || 'Untitled',
-      artist: item.artist?.trim() || 'YouTube',
-      album: item.album || 'YouTube',
+      artist: item.artist?.trim() || 'Unknown Artist',
+      album: item.album || 'Single',
       duration: Number(item.duration) || 0,
       coverArt: item.coverArt || `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`,
       audioUrl: `/api/youtube/audio-stream?videoId=${videoId}`,
@@ -121,7 +122,7 @@ export async function searchYouTube(query: string, page = 1, limit = 24): Promis
       source: 'youtube',
       shareUrl: item.shareUrl || `https://www.youtube.com/watch?v=${videoId}`,
       addedAt: item.addedAt ?? now + index,
-    };
+    });
   });
   const total = Math.max(data.total ?? tracks.length, tracks.length);
   return {

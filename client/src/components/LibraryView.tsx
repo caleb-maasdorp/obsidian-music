@@ -323,7 +323,7 @@ export function LibraryView() {
             </SectionCard>
           ) : (
             <SectionCard className="p-2 sm:p-3">
-              <div className="flex flex-col gap-0.5">
+              <div className="stagger-list flex flex-col gap-0.5">
                 {filtered.map((track, index) => (
                   <TrackRow
                     key={track.id}

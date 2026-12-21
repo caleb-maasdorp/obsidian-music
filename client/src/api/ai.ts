@@ -7,6 +7,7 @@
  */
 
 import type { AiCandidate, HealthResponse, SpotifyEntry, Track } from '../types';
+import { sanitizeTrack } from '../utils/metadata';
 import { PLACEHOLDER_COVER } from '../utils/placeholder';
 import { apiJson, resolveApiUrl } from './base';
 
@@ -82,17 +83,11 @@ function normalizeRemoteTrack(raw: RemoteAiTrack, index: number): Track | null {
           : undefined;
   const audioUrl = raw.audioUrl || fallbackAudioUrl;
   if (!audioUrl && source !== 'youtube') return null;
-  return {
+  return sanitizeTrack({
     id: rawId,
     title: raw.title.trim() || 'Untitled',
     artist: raw.artist?.trim() || 'Unknown Artist',
-    album:
-      raw.album?.trim() ||
-      (source === 'soundcloud'
-        ? 'SoundCloud Underground'
-        : source === 'audiomack'
-          ? 'Audiomack'
-          : 'YouTube'),
+    album: raw.album?.trim() || 'Single',
     duration: Number(raw.duration) || 0,
     coverArt: raw.coverArt || PLACEHOLDER_COVER,
     audioUrl: audioUrl ? resolveApiUrl(audioUrl) : undefined,
@@ -103,7 +98,7 @@ function normalizeRemoteTrack(raw: RemoteAiTrack, index: number): Track | null {
     license: raw.license,
     shareUrl: raw.shareUrl,
     addedAt: raw.addedAt ?? Date.now() + index,
-  };
+  });
 }
 
 /**

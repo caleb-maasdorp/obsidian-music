@@ -82,7 +82,7 @@ export function LyricsView({ lyrics, currentTime, onSeek, size = 'full' }: Lyric
                 isActive && 'active',
                 isActive && 'text-left',
                 isActive && '!text-[2xl] sm:!text-[3xl] !font-extrabold leading-snug',
-                isActive && '!text-white opacity-100 scale-[1.02]',
+                isActive && '!text-white opacity-100',
                 // Inactive (upcoming) lyric: dim white, softly blurred, left-aligned
                 !isActive && 'text-left',
                 !isActive && 'blur-[0.6px] !text-white/30 hover:!text-white/70',

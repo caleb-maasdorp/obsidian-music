@@ -349,7 +349,7 @@ function updateMediaSession(track: Track | null): void {
       session.metadata = new MediaMetadata({
         title: track.title,
         artist: track.artist,
-        album: track.album || 'Obsidian Music',
+        album: track.album || 'Single',
         artwork: [
           { src, sizes: '96x96', type },
           { src, sizes: '128x128', type },

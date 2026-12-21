@@ -39,6 +39,7 @@ import { cx, formatTime } from '../utils/format';
 import { setCachedLyrics } from '../utils/idb';
 import { findActiveLyricIndex, lyricsCacheKey, parseLrc } from '../utils/lyrics';
 import { renderLyricQuote, type LyricQuoteBackground, type LyricQuoteRatio } from '../utils/lyricQuote';
+import { isJunkAlbum, sanitizeTrack } from '../utils/metadata';
 import { renderStoryCard } from '../utils/storyCard';
 import { Cover, IconButton } from './common';
 import { LyricsSourceNote, LyricsView } from './LyricsView';
@@ -190,9 +191,33 @@ export function FullScreenPlayer() {
 
   const [mode, setMode] = useState<FsMode>('lyrics');
   const [vinyl, setVinyl] = useState(false);
+  const [mounted, setMounted] = useState(open);
+  const [closing, setClosing] = useState(false);
   const [enrichment, setEnrichment] = useState<EnrichedMetadata | null>(null);
   const [palette, setPalette] = useState<string[]>(() => fallbackPalette('obsidian'));
   const track = player.currentTrack;
+  // Official studio metadata resolved from iTunes overrides dirty upload metadata
+  // for every visible surface (title/artist/album/cover, share cards, video search).
+  const effectiveTrack = useMemo<Track | null>(() => {
+    if (!track) return null;
+    const cleaned = sanitizeTrack(track);
+    if (!enrichment?.enriched) return cleaned;
+    const officialAlbum = enrichment.officialAlbum?.trim();
+    const fallbackYear = enrichment.releaseDate ? Number(enrichment.releaseDate.slice(0, 4)) || undefined : undefined;
+    const year = enrichment.year ?? fallbackYear;
+    return {
+      ...cleaned,
+      title: enrichment.officialTitle?.trim() || cleaned.title,
+      artist: enrichment.officialArtist?.trim() || cleaned.artist,
+      album: officialAlbum && !isJunkAlbum(officialAlbum) ? officialAlbum : cleaned.album,
+      year: year ?? cleaned.year,
+      coverArt: enrichment.artworkFull || cleaned.coverArt,
+    };
+  }, [track, enrichment]);
+  const displayTitle = effectiveTrack?.title ?? track?.title ?? '';
+  const displayArtist = effectiveTrack?.artist ?? track?.artist ?? '';
+  const displayAlbum = effectiveTrack?.album ?? track?.album ?? '';
+  const displayCoverArt = effectiveTrack?.coverArt ?? track?.coverArt;
   const lyricsEnabled = open && Boolean(track);
   const { status, lyrics } = useTrackLyrics(lyricsEnabled ? track : null);
   const { busyId: downloadBusyId, download } = useDownloadTrack();
@@ -261,6 +286,22 @@ export function FullScreenPlayer() {
   const [videoTime, setVideoTime] = useState(0);
   const videoRef = useRef<HTMLVideoElement | null>(null);
 
+  // Keep the overlay mounted briefly while the closing scale/fade animates out.
+  useEffect(() => {
+    if (open) {
+      setMounted(true);
+      setClosing(false);
+      return;
+    }
+    if (!mounted) return;
+    setClosing(true);
+    const timer = window.setTimeout(() => {
+      setMounted(false);
+      setClosing(false);
+    }, 260);
+    return () => window.clearTimeout(timer);
+  }, [open, mounted]);
+
   // Reset to Lyrics whenever the player opens for a different track.
   useEffect(() => {
     if (open) {
@@ -301,7 +342,7 @@ export function FullScreenPlayer() {
     setEnrichment(null);
     const params = new URLSearchParams({ artist, title });
     const album = (track.album || '').trim();
-    if (album && !['Unknown Album', 'SoundCloud Underground', 'Audiomack', 'YouTube', 'YouTube Music'].includes(album)) {
+    if (album && !isJunkAlbum(album) && album !== 'Unknown Album') {
       params.set('album', album);
     }
     apiJson<EnrichedMetadata>(`/api/metadata/enrich?${params.toString()}`, { timeoutMs: 22000 })
@@ -326,17 +367,18 @@ export function FullScreenPlayer() {
     setShareError(null);
     setShareBusy(true);
     const year =
-      track.year ??
+      effectiveTrack?.year ??
       enrichment?.year ??
       (enrichment?.releaseDate ? Number(enrichment.releaseDate.slice(0, 4)) || undefined : undefined);
+    const album = effectiveTrack?.album;
     void renderStoryCard(
       canvas,
       {
-        title: track.title,
-        artist: track.artist,
-        album: track.album && track.album !== 'Unknown Album' ? track.album : undefined,
+        title: effectiveTrack?.title ?? track.title,
+        artist: effectiveTrack?.artist ?? track.artist,
+        album: album && !isJunkAlbum(album) && album !== 'Unknown Album' ? album : undefined,
         year: Number.isFinite(year) ? year : undefined,
-        coverArt: track.coverArt || enrichment?.artworkFull,
+        coverArt: effectiveTrack?.coverArt || track.coverArt || enrichment?.artworkFull,
       },
       palette,
     )
@@ -352,21 +394,21 @@ export function FullScreenPlayer() {
     return () => {
       cancelled = true;
     };
-  }, [modal, track, palette, enrichment?.year, enrichment?.releaseDate, enrichment?.artworkFull]);
+  }, [modal, track, palette, effectiveTrack, enrichment?.year, enrichment?.releaseDate, enrichment?.artworkFull]);
 
   // Extract dominant colors from the album art.
   useEffect(() => {
     if (!open) return;
     let cancelled = false;
-    const seed = track ? `${track.title} ${track.artist}` : 'obsidian';
+    const seed = displayTitle ? `${displayTitle} ${displayArtist}` : 'obsidian';
     setPalette(fallbackPalette(seed));
-    void extractPalette(track?.coverArt, seed).then((colors) => {
+    void extractPalette(displayCoverArt, seed).then((colors) => {
       if (!cancelled) setPalette(colors);
     });
     return () => {
       cancelled = true;
     };
-  }, [open, track?.coverArt, track?.title, track?.artist]);
+  }, [open, displayCoverArt, displayTitle, displayArtist]);
 
   // Render the 1–3 line lyric quote card whenever the selection or style changes.
   useEffect(() => {
@@ -385,9 +427,9 @@ export function FullScreenPlayer() {
       canvas,
       {
         lines,
-        title: track.title,
-        artist: track.artist,
-        coverArt: track.coverArt || enrichment?.artworkFull,
+        title: effectiveTrack?.title ?? track.title,
+        artist: effectiveTrack?.artist ?? track.artist,
+        coverArt: effectiveTrack?.coverArt || track.coverArt || enrichment?.artworkFull,
       },
       palette,
       { background: quoteBg, ratio: quoteRatio },
@@ -404,7 +446,17 @@ export function FullScreenPlayer() {
     return () => {
       cancelled = true;
     };
-  }, [modal, track, palette, quoteBg, quoteRatio, quoteSel, quoteSource, enrichment?.artworkFull]);
+  }, [
+    modal,
+    track,
+    palette,
+    quoteBg,
+    quoteRatio,
+    quoteSel,
+    quoteSource,
+    effectiveTrack,
+    enrichment?.artworkFull,
+  ]);
 
   // Escape closes the full-screen player, an open ••• menu, or the active modal.
   useEffect(() => {
@@ -442,7 +494,7 @@ export function FullScreenPlayer() {
   }, []);
 
   // Pause audio + resolve the official music video when entering Video mode.
-  const videoQuery = track ? `${track.artist} ${track.title} Official Music Video` : '';
+  const videoQuery = track ? `${displayArtist} ${displayTitle} Official Music Video` : '';
   useEffect(() => {
     if (!open || mode !== 'video' || !track) return;
     setPlaying(false);
@@ -453,9 +505,9 @@ export function FullScreenPlayer() {
     setVideoStreamUrl(null);
     setVideoPlaying(false);
     setVideoTime(0);
-    const query = `${track.artist} ${track.title} Official Music Video`;
+    const params = new URLSearchParams({ artist: displayArtist, title: displayTitle });
     apiJson<{ videoId?: string; title?: string; streamUrl?: string }>(
-      `/api/youtube/video?q=${encodeURIComponent(query)}`,
+      `/api/youtube/video?${params.toString()}`,
       { timeoutMs: 25000 },
     )
       .then((data) => {
@@ -474,7 +526,7 @@ export function FullScreenPlayer() {
     return () => {
       cancelled = true;
     };
-  }, [open, mode, track, setPlaying]);
+  }, [open, mode, track, displayArtist, displayTitle, setPlaying]);
 
   const saveLyricsForTrack = useCallback(
     async (target: Track, data: LyricsData, message: string) => {
@@ -491,9 +543,9 @@ export function FullScreenPlayer() {
 
   const openManualSearch = () => {
     if (!track) return;
-    setManualTrack(track.title);
-    setManualArtist(track.artist);
-    setManualAlbum(track.album && track.album !== 'Unknown Album' ? track.album : '');
+    setManualTrack(displayTitle);
+    setManualArtist(displayArtist);
+    setManualAlbum(displayAlbum && !isJunkAlbum(displayAlbum) && displayAlbum !== 'Unknown Album' ? displayAlbum : '');
     setManualResults([]);
     setManualSearched(false);
     setManualError(null);
@@ -533,7 +585,7 @@ export function FullScreenPlayer() {
       setManualError('That result has no lyrics text.');
       return;
     }
-    await saveLyricsForTrack(track, data, `Lyrics loaded for "${track.title}".`);
+    await saveLyricsForTrack(track, data, `Lyrics loaded for "${displayTitle}".`);
     setModal('none');
   };
 
@@ -555,7 +607,7 @@ export function FullScreenPlayer() {
       parsed.length > 0
         ? { type: 'lrc', text, lines: parsed, lastUpdated: Date.now(), source: 'manual' }
         : { type: 'plain', text, lastUpdated: Date.now(), source: 'manual' };
-    await saveLyricsForTrack(track, data, `Custom lyrics saved for "${track.title}".`);
+    await saveLyricsForTrack(track, data, `Custom lyrics saved for "${displayTitle}".`);
     setModal('none');
   };
 
@@ -632,9 +684,9 @@ export function FullScreenPlayer() {
     try {
       const dataUrl = canvas.toDataURL('image/png');
       const link = document.createElement('a');
-      const safeName = `${track.artist} - ${track.title} - 8SPINE Story`.replace(/[\\/:*?"<>|]+/g, ' ').trim();
+      const safeName = `${displayArtist} - ${displayTitle} - Story Card`.replace(/[\\/:*?"<>|]+/g, ' ').trim();
       link.href = dataUrl;
-      link.download = `${safeName || '8spine-story'}.png`;
+      link.download = `${safeName || 'story-card'}.png`;
       document.body.appendChild(link);
       link.click();
       link.remove();
@@ -675,7 +727,7 @@ export function FullScreenPlayer() {
     try {
       const dataUrl = canvas.toDataURL('image/png');
       const link = document.createElement('a');
-      const safeName = `${track.artist} - ${track.title} - Lyric Quote`.replace(/[\\/:*?"<>|]+/g, ' ').trim();
+      const safeName = `${displayArtist} - ${displayTitle} - Lyric Quote`.replace(/[\\/:*?"<>|]+/g, ' ').trim();
       link.href = dataUrl;
       link.download = `${safeName || 'lyric-quote'}.png`;
       document.body.appendChild(link);
@@ -755,10 +807,10 @@ export function FullScreenPlayer() {
   );
 
   const ringText = track
-    ? `8SPINE \u00b7 ${track.title} \u00b7 ${track.artist} \u00b7 `.toUpperCase().slice(0, 64)
+    ? `${displayTitle} \u00b7 ${displayArtist} \u00b7 `.toUpperCase().slice(0, 64)
     : '';
 
-  if (!open) return null;
+  if (!mounted) return null;
 
   const duration = player.duration > 0 ? player.duration : track?.duration ?? 0;
   const progress = duration > 0 ? Math.min(100, Math.max(0, (player.currentTime / duration) * 100)) : 0;
@@ -789,7 +841,10 @@ export function FullScreenPlayer() {
 
   return (
     <section
-      className="fullscreen-player fixed inset-0 flex max-h-screen flex-col justify-between overflow-hidden pt-[max(env(safe-area-inset-top),12px)] pb-[max(env(safe-area-inset-bottom),12px)]"
+      className={cx(
+        'fullscreen-player fixed inset-0 flex max-h-screen flex-col justify-between overflow-hidden pt-[max(env(safe-area-inset-top),12px)] pb-[max(env(safe-area-inset-bottom),12px)]',
+        closing && 'fs-closing',
+      )}
       aria-label="Full-screen player"
       role="dialog"
       aria-modal="true"
@@ -844,7 +899,9 @@ export function FullScreenPlayer() {
             Now playing
           </p>
           <p className="truncate text-xs font-semibold text-[var(--text-muted)]">
-            {track ? track.album || 'Obsidian Music' : 'Obsidian Music'}
+            {track && displayAlbum && !isJunkAlbum(displayAlbum) && displayAlbum !== 'Unknown Album'
+              ? displayAlbum
+              : 'Now Playing'}
           </p>
         </div>
         <IconButton
@@ -905,8 +962,8 @@ export function FullScreenPlayer() {
                     </svg>
                     <div className="absolute inset-[29%] overflow-hidden rounded-full border border-white/20 shadow-2xl">
                       <Cover
-                        src={track.coverArt}
-                        alt={track.album || track.title}
+                        src={displayCoverArt}
+                        alt={displayAlbum || displayTitle}
                         rounded="rounded-full"
                         className="h-full w-full"
                       />
@@ -922,8 +979,8 @@ export function FullScreenPlayer() {
                   )}
                 >
                   <Cover
-                    src={track.coverArt}
-                    alt={track.album || track.title}
+                    src={displayCoverArt}
+                    alt={displayAlbum || displayTitle}
                     rounded="rounded-2xl"
                     className="h-full w-full object-cover"
                   />
@@ -935,10 +992,12 @@ export function FullScreenPlayer() {
             <div className="w-full">
               <div className="flex items-center gap-2">
                 <div className="min-w-0 flex-1 text-left">
-                  <h2 className="truncate text-xl font-extrabold tracking-tight sm:text-2xl">{track.title}</h2>
+                  <h2 className="truncate text-xl font-extrabold tracking-tight sm:text-2xl">{displayTitle}</h2>
                   <p className="mt-0.5 truncate text-sm font-medium text-[var(--text-muted)]">
-                    {track.artist}
-                    {track.album && track.album !== 'Unknown Album' ? ` \u00b7 ${track.album}` : ''}
+                    {displayArtist}
+                    {displayAlbum && !isJunkAlbum(displayAlbum) && displayAlbum !== 'Unknown Album'
+                      ? ` \u00b7 ${displayAlbum}`
+                      : ''}
                   </p>
                 </div>
                 <div className="flex shrink-0 items-center gap-0.5">
@@ -961,7 +1020,7 @@ export function FullScreenPlayer() {
                       <MoreHorizontal size={19} />
                     </IconButton>
                     {moreOpen ? (
-                      <div className="absolute right-0 top-full z-30 mt-1.5 w-[248px] rounded-2xl border border-white/10 bg-black/55 p-1.5 shadow-2xl backdrop-blur-2xl">
+                      <div className="popover-surface absolute right-0 top-full z-30 mt-1.5 w-[248px] rounded-2xl border border-white/10 bg-black/55 p-1.5 shadow-2xl backdrop-blur-2xl">
                         {!offline ? (
                           <button
                             type="button"
@@ -1176,7 +1235,7 @@ export function FullScreenPlayer() {
                     <MoreHorizontal size={15} />
                   </IconButton>
                   {lyricsMenuOpen ? (
-                    <div className="absolute right-0 top-full z-30 mt-1.5 w-44 rounded-2xl border border-white/10 bg-black/55 p-1.5 shadow-2xl backdrop-blur-2xl">
+                    <div className="popover-surface absolute right-0 top-full z-30 mt-1.5 w-44 rounded-2xl border border-white/10 bg-black/55 p-1.5 shadow-2xl backdrop-blur-2xl">
                       <button
                         type="button"
                         className={menuItemClass}
@@ -1254,7 +1313,7 @@ export function FullScreenPlayer() {
                   {status === 'loading' ? (
                     <div className="flex min-h-[180px] flex-col items-center justify-center gap-3 text-[var(--text-muted)]">
                       <Loader2 size={26} className="animate-spin text-[var(--accent)]" />
-                      <p className="text-sm">Looking up lyrics for {track.title}...</p>
+                      <p className="text-sm">Looking up lyrics for {displayTitle}...</p>
                     </div>
                   ) : (
                     <LyricsView
@@ -1283,7 +1342,7 @@ export function FullScreenPlayer() {
                           ref={videoRef}
                           className="h-full w-full bg-black object-contain"
                           src={videoStreamUrl}
-                          aria-label={`${track.artist} - ${track.title} Official Music Video`}
+                          aria-label={`${displayArtist} - ${displayTitle} Official Music Video`}
                           autoPlay
                           playsInline
                           onPlay={() => setVideoPlaying(true)}
@@ -1319,7 +1378,7 @@ export function FullScreenPlayer() {
                       key={videoId}
                       className="h-full w-full"
                       src={`https://www.youtube.com/embed/${videoId}?autoplay=1&rel=0&modestbranding=1&playsinline=1`}
-                      title={`${track.artist} - ${track.title} Official Music Video`}
+                      title={`${displayArtist} - ${displayTitle} Official Music Video`}
                       allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
                       allowFullScreen
                       referrerPolicy="strict-origin-when-cross-origin"
@@ -1362,7 +1421,7 @@ export function FullScreenPlayer() {
           aria-modal="true"
           aria-label="Search lyrics manually"
         >
-          <div className="flex max-h-[86vh] w-full max-w-xl flex-col rounded-2xl border border-white/10 bg-zinc-900 p-5 shadow-2xl">
+          <div className="animate-fade-slide-up flex max-h-[86vh] w-full max-w-xl flex-col rounded-2xl border border-white/10 bg-zinc-900 p-5 shadow-2xl">
             <div className="mb-3 flex items-start justify-between gap-3">
               <div>
                 <h3 className="text-base font-bold">Search Lyrics Manually</h3>
@@ -1470,7 +1529,7 @@ export function FullScreenPlayer() {
           aria-modal="true"
           aria-label="Share card"
         >
-          <div className="scroll-area flex max-h-[92vh] w-full max-w-md flex-col items-center overflow-y-auto rounded-2xl border border-[var(--border-strong)] bg-[#0d0d10] p-5 shadow-2xl">
+          <div className="animate-fade-slide-up scroll-area flex max-h-[92vh] w-full max-w-md flex-col items-center overflow-y-auto rounded-2xl border border-[var(--border-strong)] bg-[#0d0d10] p-5 shadow-2xl">
             <div className="mb-3 flex w-full items-start justify-between gap-3">
               <div>
                 <h3 className="flex items-center gap-2 text-base font-bold">
@@ -1519,7 +1578,7 @@ export function FullScreenPlayer() {
           aria-modal="true"
           aria-label="Share lyric quote"
         >
-          <div className="flex max-h-[88vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-[var(--border-strong)] bg-[#0d0d10] shadow-2xl">
+          <div className="animate-fade-slide-up flex max-h-[88vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-[var(--border-strong)] bg-[#0d0d10] shadow-2xl">
             <div className="flex items-start justify-between gap-3 border-b border-white/5 px-4 py-3 sm:px-5">
               <div>
                 <h3 className="flex items-center gap-2 text-base font-bold">
@@ -1684,7 +1743,7 @@ export function FullScreenPlayer() {
           aria-modal="true"
           aria-label="Add or paste custom lyrics"
         >
-          <div className="flex max-h-[86vh] w-full max-w-xl flex-col rounded-2xl border border-white/10 bg-zinc-900 p-5 shadow-2xl">
+          <div className="animate-fade-slide-up flex max-h-[86vh] w-full max-w-xl flex-col rounded-2xl border border-white/10 bg-zinc-900 p-5 shadow-2xl">
             <div className="mb-3 flex items-start justify-between gap-3">
               <div>
                 <h3 className="text-base font-bold">Add / Paste Custom Lyrics</h3>
@@ -1720,7 +1779,7 @@ export function FullScreenPlayer() {
       {/* ===== Karaoke mode: full-screen expanded lyrics ===== */}
       {karaoke && track ? (
         <div
-          className="fixed inset-0 z-50 flex flex-col overflow-hidden bg-[#07070a]"
+          className="animate-fade-slide-up fixed inset-0 z-50 flex flex-col overflow-hidden bg-[#07070a]"
           data-no-swipe
           role="dialog"
           aria-modal="true"
@@ -1734,23 +1793,28 @@ export function FullScreenPlayer() {
             aria-hidden="true"
           />
           <div className="relative z-10 flex flex-shrink-0 flex-col items-center px-6 pt-[max(env(safe-area-inset-top),20px)] text-center">
-            <p className="max-w-xl truncate text-sm font-bold text-white/90">{track.title}</p>
+            <p className="max-w-xl truncate text-sm font-bold text-white/90">{displayTitle}</p>
             <p className="mt-0.5 max-w-xl truncate text-xs font-semibold text-white/45">
-              {track.artist}
-              {track.album && track.album !== 'Unknown Album' ? ` \u00b7 ${track.album}` : ''}
+              {displayArtist}
+              {displayAlbum && !isJunkAlbum(displayAlbum) && displayAlbum !== 'Unknown Album'
+                ? ` \u00b7 ${displayAlbum}`
+                : ''}
             </p>
           </div>
 
           <div className="relative z-10 flex min-h-0 flex-1 flex-col items-center justify-center px-6 py-6 text-center">
             {karaokeLyrics.length > 0 ? (
               <>
-                <p className="mb-6 min-h-[1.6em] max-w-3xl text-xl font-bold leading-snug text-white/25 sm:text-2xl">
+                <p className="karaoke-line karaoke-prev mb-6 min-h-[1.6em] max-w-3xl text-xl font-bold leading-snug text-white/25 sm:text-2xl">
                   {karaokePrev}
                 </p>
-                <p className="max-w-4xl text-3xl font-extrabold leading-tight tracking-tight text-white sm:text-5xl">
+                <p
+                  key={`${karaokeIndex}-${karaokeActive}`}
+                  className="karaoke-line karaoke-active max-w-4xl text-3xl font-extrabold leading-tight tracking-tight text-white sm:text-5xl"
+                >
                   {karaokeActive}
                 </p>
-                <p className="mt-6 min-h-[1.6em] max-w-3xl text-xl font-bold leading-snug text-white/25 sm:text-2xl">
+                <p className="karaoke-line karaoke-next mt-6 min-h-[1.6em] max-w-3xl text-xl font-bold leading-snug text-white/25 sm:text-2xl">
                   {karaokeNext}
                 </p>
               </>

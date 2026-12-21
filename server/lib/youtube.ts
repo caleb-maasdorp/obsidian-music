@@ -4,9 +4,111 @@
  * official music videos for the full-screen player.
  */
 
-import { USER_AGENT, type ClientTrack } from './common.ts';
+import { USER_AGENT, normalizeText, type ClientTrack } from './common.ts';
+import { parseTrackMetadata } from './metadata.ts';
 
 const YT_ORIGIN = 'https://www.youtube.com';
+
+/** Hard-rejected music video formats (never the official music video). */
+const VIDEO_REJECT_PATTERN =
+  /\b(lyrics?|lyric\s+video|official\s+audio|audio\s+only|slowed|reverb|sped\s+up|nightcore|instrumental|type\s+beat|free\s+beat|beat\s+remake|reaction|review|tutorial|how\s+to|karaoke|8d\s+audio|bass\s+boosted|mashup|loop\s+cover|cover\s+by|ai\s+cover|fan\s+made)\b/i;
+
+/** Phrases that strongly indicate an official music video. */
+const OFFICIAL_VIDEO_PATTERN = /\bofficial\s+(?:music\s+)?video\b|\bofficial\s+visuali[sz]er\b/i;
+const OFFICIAL_CHANNEL_PATTERN = /\bvevo\b|\bofficial\b/i;
+const AUTO_GENERATED_PATTERN = /\s[-–—]\s*topic\s*$|\bauto[- ]?generated\s+by\s+youtube\b/i;
+
+export interface MusicVideoCandidate {
+  title: string;
+  artist: string;
+  duration?: number;
+}
+
+/**
+ * Scores a YouTube candidate as an official music video for the wanted track.
+ * Returns null when the candidate should be rejected (lyrics, audio-only,
+ * slowed/reverb edits, instrumentals, type beats, reactions, etc.).
+ */
+export function scoreMusicVideoCandidate(
+  candidate: MusicVideoCandidate,
+  wanted: { title: string; artist: string },
+): number | null {
+  const title = (candidate.title ?? '').trim();
+  const channel = (candidate.artist ?? '').trim();
+  if (!title) return null;
+  const titleLower = title.toLowerCase();
+  const channelLower = channel.toLowerCase();
+  const combined = `${titleLower} ${channelLower}`;
+
+  // Reject non-music-video formats immediately.
+  if (VIDEO_REJECT_PATTERN.test(combined)) return null;
+
+  const wantedTitle = normalizeText(wanted.title);
+  const wantedArtist = normalizeText(wanted.artist);
+  const normTitle = normalizeText(title);
+  const normChannel = normalizeText(channel);
+
+  // Require the wanted song title to appear somewhere in the video title.
+  if (wantedTitle) {
+    const titleTokens = wantedTitle.split(/[^a-z0-9]+/).filter((token) => token.length > 1);
+    const titleMatches =
+      normTitle.includes(wantedTitle) ||
+      (titleTokens.length > 0 && titleTokens.every((token) => normTitle.includes(token)));
+    if (!titleMatches) return null;
+  }
+
+  let score = 0;
+  // Song title match strength.
+  if (wantedTitle) {
+    if (normTitle === wantedTitle) score += 14;
+    else if (normTitle.includes(wantedTitle)) score += 10;
+    else score += 5;
+  }
+
+  // Artist must be present in either the video title or channel name.
+  if (wantedArtist) {
+    const artistTokens = wantedArtist.split(/[^a-z0-9]+/).filter((token) => token.length > 1);
+    const artistInTitle = normTitle.includes(wantedArtist);
+    const artistInChannel = normChannel.includes(wantedArtist);
+    const tokenHit =
+      artistTokens.length > 0 &&
+      artistTokens.filter((token) => combined.includes(token)).length >= Math.ceil(artistTokens.length / 2);
+    if (artistInChannel) score += 9;
+    else if (artistInTitle) score += 7;
+    else if (tokenHit) score += 3;
+    else return null;
+  }
+
+  // Official music video signals.
+  if (OFFICIAL_VIDEO_PATTERN.test(title)) score += 8;
+  else if (/\bmusic\s+video\b/i.test(title)) score += 4;
+  else if (/\bofficial\b/i.test(title)) score += 3;
+  if (/\bvevo\b/i.test(channel)) score += 6;
+  else if (/\bofficial\b/i.test(channel)) score += 4;
+  else if (OFFICIAL_CHANNEL_PATTERN.test(combined)) score += 1;
+
+  // Penalize auto-generated "Artist - Topic" uploads (audio only).
+  if (AUTO_GENERATED_PATTERN.test(channel) || /\btopic\b/i.test(channel)) score -= 12;
+
+  // Mildly prefer full-length videos over clips/shorts.
+  if (candidate.duration && candidate.duration > 0) {
+    if (candidate.duration >= 90 && candidate.duration <= 480) score += 1;
+    else if (candidate.duration < 45) score -= 2;
+  }
+  return score;
+}
+
+/** Filters out rejected candidates and sorts the rest by music-video score. */
+export function rankMusicVideoCandidates(
+  tracks: ClientTrack[],
+  wanted: { title: string; artist: string },
+): ClientTrack[] {
+  return tracks
+    .map((track) => ({ track, score: scoreMusicVideoCandidate(track, wanted) }))
+    .filter((entry): entry is { track: ClientTrack; score: number } => entry.score !== null)
+    .sort((a, b) => b.score - a.score)
+    .map((entry) => entry.track);
+}
 
 function extractBalancedJson(text: string, start: number): string {
   let depth = 0;
@@ -129,15 +231,15 @@ export async function fetchYouTubePlaylist(playlistId: string, limit = 24): Prom
     if (tracks.length >= Math.max(1, Math.min(50, limit))) break;
     const videoId = /<yt:videoId>([^<]+)<\/yt:videoId>/.exec(entry)?.[1]?.trim();
     if (!videoId) continue;
-    const title = decodeXmlEntities(/<title>([\s\S]*?)<\/title>/.exec(entry)?.[1] ?? '').trim();
-    if (!title) continue;
-    const artist =
-      decodeXmlEntities(/<author>[\s\S]*?<name>([\s\S]*?)<\/name>/.exec(entry)?.[1] ?? '').trim() || 'YouTube';
+    const rawTitle = decodeXmlEntities(/<title>([\s\S]*?)<\/title>/.exec(entry)?.[1] ?? '').trim();
+    if (!rawTitle) continue;
+    const rawArtist = decodeXmlEntities(/<author>[\s\S]*?<name>([\s\S]*?)<\/name>/.exec(entry)?.[1] ?? '').trim();
+    const parsed = parseTrackMetadata({ title: rawTitle, artist: rawArtist, album: '' });
     tracks.push({
       id: `youtube:${videoId}`,
-      title,
-      artist,
-      album: 'YouTube Music',
+      title: parsed.title,
+      artist: parsed.artist,
+      album: parsed.album,
       duration: 0,
       coverArt: `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`,
       audioUrl: youtubeAudioStreamUrl(videoId),
@@ -185,18 +287,19 @@ export async function searchYouTube(query: string, limit = 12): Promise<ClientTr
   for (const renderer of renderers) {
     const videoId = renderer.videoId;
     if (!videoId || seen.has(videoId)) continue;
-    const title = runsText(renderer.title).trim();
-    if (!title) continue;
-    const artist = (runsText(renderer.ownerText) || runsText(renderer.longBylineText) || 'YouTube').trim();
+    const rawTitle = runsText(renderer.title).trim();
+    if (!rawTitle) continue;
+    const rawArtist = (runsText(renderer.ownerText) || runsText(renderer.longBylineText) || '').trim();
+    const parsed = parseTrackMetadata({ title: rawTitle, artist: rawArtist, album: '' });
     const thumbnails = renderer.thumbnail?.thumbnails ?? [];
     const coverArt = thumbnails[thumbnails.length - 1]?.url || `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`;
     const duration = parseDurationLabel(renderer.lengthText?.simpleText || '');
     seen.add(videoId);
     tracks.push({
       id: `youtube:${videoId}`,
-      title,
-      artist,
-      album: 'YouTube',
+      title: parsed.title,
+      artist: parsed.artist,
+      album: parsed.album,
       duration,
       coverArt,
       audioUrl: youtubeAudioStreamUrl(videoId),

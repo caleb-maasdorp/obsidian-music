@@ -46,10 +46,9 @@ import {
   scoreTrackMatch,
   type CommunityPlaylist,
 } from './lib/audiomack.ts';
-import { fetchYouTubePlaylist, searchYouTube, youtubeAudioStreamUrl } from './lib/youtube.ts';
+import { fetchYouTubePlaylist, rankMusicVideoCandidates, searchYouTube, youtubeAudioStreamUrl } from './lib/youtube.ts';
 import { resolveProgressiveMp4, resolveAudioStream, type VideoFormat, type YtAudioStream } from './lib/youtube-stream.ts';
 import {
-  findBestItunesTrack,
   recommendationsForSeeds,
   newReleasesForArtists,
   itunesArtistAlbums,
@@ -64,6 +63,15 @@ import {
   type ItunesArtist,
   type ItunesTrack,
 } from './lib/itunes.ts';
+import {
+  applyMetadataToClientTrack,
+  cleanClientTrack,
+  enrichClientTrack,
+  enrichClientTracks,
+  enrichTrackMetadata,
+  isJunkAlbum,
+  parseTrackMetadata,
+} from './lib/metadata.ts';
 import {
   prepareTaggedDownload,
   fetchRemoteAudio,
@@ -140,6 +148,13 @@ function withTimeout<T>(promise: Promise<T>, ms: number, fallback: T): Promise<T
       },
     );
   });
+}
+
+/** Cleans and iTunes-enriches a track list without ever stalling the response. */
+async function enrichTracksSafe(tracks: ClientTrack[], timeoutMs = 9000): Promise<ClientTrack[]> {
+  const cleaned = tracks.map(cleanClientTrack);
+  if (cleaned.length === 0) return cleaned;
+  return withTimeout(enrichClientTracks(cleaned, 6).catch(() => cleaned), timeoutMs, cleaned);
 }
 
 /**
@@ -260,25 +275,32 @@ app.get('/api/metadata/enrich', async (req: Request, res: Response) => {
     return;
   }
   try {
-    const track = await findBestItunesTrack(artist, title, album);
-    if (track) {
-      const artistAvatar = await resolveArtistAvatar(track.artist || artist, track.artworkFull, soundCloudOverride(req));
+    const parsed = parseTrackMetadata({ artist, title, album });
+    const meta = await enrichTrackMetadata(
+      parsed.artist,
+      parsed.title,
+      isJunkAlbum(parsed.album) ? '' : parsed.album,
+    );
+    if (meta) {
+      const officialArtist = meta.officialArtist || parsed.artist;
+      const officialTitle = meta.officialTitle || parsed.title;
+      const artistAvatar = await resolveArtistAvatar(officialArtist, meta.artworkFull, soundCloudOverride(req));
       res.setHeader('Cache-Control', 'public, max-age=86400');
       res.json({
         enriched: true,
-        officialTitle: track.title || title,
-        officialArtist: track.artist || artist,
-        officialAlbum: track.album || '',
-        releaseDate: track.releaseDate ?? null,
-        year: track.year,
-        genre: track.genre,
-        durationMillis: track.trackTimeMillis,
-        trackNumber: track.trackNumber,
-        artworkUrl100: track.artworkUrl100,
-        artworkFull: track.artworkFull,
+        officialTitle,
+        officialArtist,
+        officialAlbum: meta.officialAlbum || '',
+        releaseDate: meta.releaseDate ?? null,
+        year: meta.year,
+        genre: meta.genre,
+        durationMillis: meta.durationMillis,
+        trackNumber: meta.trackNumber,
+        artworkUrl100: meta.artworkUrl100,
+        artworkFull: meta.artworkFull,
         artistAvatar,
-        previewUrl: track.previewUrl,
-        shareUrl: track.shareUrl,
+        previewUrl: meta.previewUrl,
+        shareUrl: meta.shareUrl,
         source: 'itunes',
         streamUrl: streamUrl || undefined,
       });
@@ -286,9 +308,9 @@ app.get('/api/metadata/enrich', async (req: Request, res: Response) => {
     }
     // iTunes may not carry underground singles; fall back to public SoundCloud artwork/metadata.
     try {
-      const sc = await searchSoundCloud(`${artist} ${title}`, 1, 6, soundCloudOverride(req));
-      const wantedTitle = normalizeText(title);
-      const wantedArtist = normalizeText(artist);
+      const sc = await searchSoundCloud(`${parsed.artist} ${parsed.title}`, 1, 6, soundCloudOverride(req));
+      const wantedTitle = normalizeText(parsed.title);
+      const wantedArtist = normalizeText(parsed.artist);
       const fallbackTrack = sc.tracks.find((candidate) => {
         const candidateTitle = normalizeText(candidate.title);
         const candidateArtist = normalizeText(candidate.artist);
@@ -300,12 +322,17 @@ app.get('/api/metadata/enrich', async (req: Request, res: Response) => {
         return titleOk && artistOk;
       });
       if (fallbackTrack) {
+        const fallbackAlbum = !isJunkAlbum(fallbackTrack.album)
+          ? fallbackTrack.album
+          : !isJunkAlbum(parsed.album)
+            ? parsed.album
+            : '';
         res.setHeader('Cache-Control', 'public, max-age=3600');
         res.json({
           enriched: true,
-          officialTitle: title,
-          officialArtist: artist,
-          officialAlbum: fallbackTrack.album || album || '',
+          officialTitle: parsed.title,
+          officialArtist: parsed.artist,
+          officialAlbum: fallbackAlbum,
           releaseDate: null,
           year: fallbackTrack.year,
           genre: fallbackTrack.genre,
@@ -343,8 +370,9 @@ app.get('/api/soundcloud/search', async (req: Request, res: Response) => {
   }
   try {
     const result = await searchSoundCloud(query, page, limit, soundCloudOverride(req));
+    const tracks = await enrichTracksSafe(result.tracks);
     res.setHeader('Cache-Control', 'public, max-age=60');
-    res.json(result);
+    res.json({ ...result, tracks });
   } catch (error) {
     console.error('[soundcloud] search failed:', error);
     res.status(502).json({ error: errorMessage(error) || 'SoundCloud search failed' });
@@ -355,8 +383,9 @@ app.get('/api/soundcloud/trending', async (req: Request, res: Response) => {
   const limit = clampInt(req.query.limit, 12, 1, 40);
   try {
     const result = await soundCloudPicks(limit, soundCloudOverride(req));
+    const tracks = await enrichTracksSafe(result.tracks);
     res.setHeader('Cache-Control', 'public, max-age=300');
-    res.json({ tracks: result.tracks, total: result.total, page: 1, limit, source: 'soundcloud' });
+    res.json({ tracks, total: result.total, page: 1, limit, source: 'soundcloud' });
   } catch (error) {
     console.error('[soundcloud] trending failed:', error);
     res.status(502).json({ error: errorMessage(error) || 'SoundCloud trending failed' });
@@ -390,11 +419,12 @@ app.get('/api/soundcloud/resolve', async (req: Request, res: Response) => {
         const result = await searchSoundCloud(rawTrack, 1, 1, soundCloudOverride(req));
         const first = result.tracks[0];
         if (!first) throw new Error('SoundCloud track could not be resolved');
-        res.json({ ...first, uploader: first.artist, artworkUrl: first.coverArt, mime: 'audio/mpeg', ext: 'mp3', source: 'soundcloud', trackId: first.sourceId });
+        const resolvedTrack = await enrichClientTrack(first);
+        res.json({ ...resolvedTrack, uploader: resolvedTrack.artist, artworkUrl: resolvedTrack.coverArt, mime: 'audio/mpeg', ext: 'mp3', source: 'soundcloud', trackId: resolvedTrack.sourceId });
         return;
       }
     }
-    const mapped = soundCloudTrackToClient(track as Parameters<typeof soundCloudTrackToClient>[0]);
+    const mapped = await enrichClientTrack(soundCloudTrackToClient(track as Parameters<typeof soundCloudTrackToClient>[0]));
     res.setHeader('Cache-Control', 'public, max-age=120');
     res.json({
       ...mapped,
@@ -474,8 +504,9 @@ app.get('/api/audiomack/search', async (req: Request, res: Response) => {
   }
   try {
     const result = await searchAudiomack(query, page, limit);
+    const tracks = await enrichTracksSafe(result.tracks);
     res.setHeader('Cache-Control', 'public, max-age=60');
-    res.json(result);
+    res.json({ ...result, tracks });
   } catch (error) {
     console.error('[audiomack] search failed:', error);
     res.status(502).json({ error: 'Audiomack search failed' });
@@ -485,7 +516,7 @@ app.get('/api/audiomack/search', async (req: Request, res: Response) => {
 app.get('/api/audiomack/trending', async (req: Request, res: Response) => {
   const limit = clampInt(req.query.limit, 12, 1, 50);
   try {
-    const tracks = await audiomackTrending(limit);
+    const tracks = await enrichTracksSafe(await audiomackTrending(limit));
     res.setHeader('Cache-Control', 'public, max-age=300');
     res.json({ tracks, total: tracks.length, page: 1, limit, source: 'audiomack' });
   } catch (error) {
@@ -564,7 +595,7 @@ app.get('/api/youtube/search', async (req: Request, res: Response) => {
     return;
   }
   try {
-    const tracks = await searchYouTube(query, limit);
+    const tracks = await enrichTracksSafe(await searchYouTube(query, limit));
     res.setHeader('Cache-Control', 'public, max-age=60');
     res.json({ tracks, total: tracks.length, page, limit, source: 'youtube' });
   } catch (error) {
@@ -589,7 +620,7 @@ app.get('/api/youtube/playlist', async (req: Request, res: Response) => {
     return;
   }
   try {
-    const tracks = await fetchYouTubePlaylist(playlistId, limit);
+    const tracks = await enrichTracksSafe(await fetchYouTubePlaylist(playlistId, limit));
     res.setHeader('Cache-Control', 'public, max-age=300');
     res.json({ playlistId, tracks, total: tracks.length });
   } catch (error) {
@@ -698,8 +729,8 @@ app.get('/api/playlists/tracks', async (req: Request, res: Response) => {
   try {
     const tracks =
       source === 'audiomack'
-        ? await getAudiomackPlaylistTracks(rawId)
-        : await getSoundCloudPlaylistTracks(rawId, soundCloudOverride(req));
+        ? await enrichTracksSafe(await getAudiomackPlaylistTracks(rawId))
+        : await enrichTracksSafe(await getSoundCloudPlaylistTracks(rawId, soundCloudOverride(req)));
     res.setHeader('Cache-Control', 'public, max-age=120');
     res.json({ tracks, total: tracks.length, source });
   } catch (error) {
@@ -1125,30 +1156,33 @@ app.get('/api/stream/resolve', async (req: Request, res: Response) => {
       : rawSourceId.replace(new RegExp(`^${source}:`, 'g'), '').replace(/[^0-9]/g, '');
     if (id) {
       const streamUrl = source === 'youtube' ? youtubeAudioStreamUrl(id) : `/api/${source}/stream?id=${id}`;
+      const parsed = parseTrackMetadata({ title: title || 'Untitled', artist: artist || 'Unknown Artist', album });
+      const baseTrack: ClientTrack = {
+        id: `${source}:${id}`,
+        title: parsed.title,
+        artist: parsed.artist,
+        album: parsed.album,
+        duration: 0,
+        coverArt: source === 'youtube' ? `https://i.ytimg.com/vi/${id}/hqdefault.jpg` : '',
+        audioUrl: streamUrl,
+        streamUrl,
+        source: source as ClientTrack['source'],
+        sourceId: id,
+        shareUrl:
+          source === 'youtube'
+            ? `https://www.youtube.com/watch?v=${id}`
+            : source === 'soundcloud'
+              ? `https://soundcloud.com/${parsed.artist || 'track'}`
+              : `https://audiomack.com/song/${id}`,
+        addedAt: Date.now(),
+      };
+      const track = await withTimeout(enrichClientTrack(baseTrack).catch(() => baseTrack), 4500, baseTrack);
       res.json({
         matched: true,
         score: 10,
         query: `${title} ${artist}`.trim(),
         source,
-        track: {
-          id: `${source}:${id}`,
-          title: title || 'Untitled',
-          artist: artist || 'Unknown Artist',
-          album: source === 'audiomack' ? 'Audiomack' : source === 'youtube' ? 'YouTube' : 'SoundCloud Underground',
-          duration: 0,
-          coverArt: source === 'youtube' ? `https://i.ytimg.com/vi/${id}/hqdefault.jpg` : '',
-          audioUrl: streamUrl,
-          streamUrl,
-          source: source as ClientTrack['source'],
-          sourceId: id,
-          shareUrl:
-            source === 'youtube'
-              ? `https://www.youtube.com/watch?v=${id}`
-              : source === 'soundcloud'
-                ? `https://soundcloud.com/${artist || 'track'}`
-                : `https://audiomack.com/song/${id}`,
-          addedAt: Date.now(),
-        } satisfies ClientTrack,
+        track,
       });
       return;
     }
@@ -1169,10 +1203,15 @@ app.get('/api/stream/resolve', async (req: Request, res: Response) => {
       excludeSource,
       override: soundCloudOverride(req),
     });
+    let matchedTrack: ClientTrack | null = null;
+    if (result.track) {
+      const rawMatched = cleanClientTrack(result.track);
+      matchedTrack = await withTimeout(enrichClientTrack(rawMatched).catch(() => rawMatched), 4500, rawMatched);
+    }
     res.setHeader('Cache-Control', 'public, max-age=300');
     res.json({
-      matched: Boolean(result.track),
-      track: result.track,
+      matched: Boolean(matchedTrack),
+      track: matchedTrack,
       score: result.score,
       query: `${artist} ${title}`.trim(),
     });
@@ -1182,16 +1221,58 @@ app.get('/api/stream/resolve', async (req: Request, res: Response) => {
   }
 });
 
-/** Finds the best matching YouTube music video for the full-screen player. */
+/** Finds the best matching official YouTube music video for the full-screen player. */
 app.get('/api/youtube/video', async (req: Request, res: Response) => {
-  const query = queryString(req.query.q);
-  if (!query) {
-    res.status(400).json({ error: 'Provide a q search query' });
+  const rawQuery = queryString(req.query.q);
+  const rawArtist = queryString(req.query.artist);
+  const rawTitle = queryString(req.query.title);
+  if (!rawQuery && (!rawArtist || !rawTitle)) {
+    res.status(400).json({ error: 'Provide artist + title or a q search query' });
     return;
   }
   try {
-    const tracks = await searchYouTube(query, 5);
-    const first = tracks.find((track) => track.sourceId) ?? tracks[0];
+    let canonicalArtist = '';
+    let canonicalTitle = '';
+    let searchQuery = rawQuery;
+
+    if (rawArtist && rawTitle) {
+      // Canonicalize upload metadata, then upgrade with official Apple/iTunes studio fields.
+      const parsed = parseTrackMetadata({ artist: rawArtist, title: rawTitle, album: '' });
+      canonicalArtist = parsed.artist;
+      canonicalTitle = parsed.title;
+      const meta = await enrichTrackMetadata(canonicalArtist, canonicalTitle, '').catch(() => null);
+      if (meta) {
+        canonicalArtist = meta.officialArtist || canonicalArtist;
+        canonicalTitle = meta.officialTitle || canonicalTitle;
+      }
+      searchQuery = `${canonicalArtist} ${canonicalTitle} Official Music Video`.trim();
+    } else if (rawQuery) {
+      // Legacy q-only callers: strip promo noise and try to recover artist - title.
+      const cleanedQuery = rawQuery
+        .replace(/\bofficial\s+(?:music\s+)?video\b/gi, ' ')
+        .replace(/\bmusic\s+video\b/gi, ' ')
+        .replace(/\s+/g, ' ')
+        .trim();
+      const parsed = parseTrackMetadata({ title: cleanedQuery || rawQuery, artist: '', album: '' });
+      if (parsed.artist !== 'Unknown Artist') {
+        canonicalArtist = parsed.artist;
+        canonicalTitle = parsed.title;
+        searchQuery = `${canonicalArtist} ${canonicalTitle} Official Music Video`.trim();
+      } else {
+        canonicalTitle = cleanedQuery || rawQuery;
+      }
+    }
+
+    const tracks = await searchYouTube(searchQuery, 12);
+    const wanted = {
+      title: canonicalTitle || searchQuery,
+      artist: canonicalArtist,
+    };
+    const ranked = rankMusicVideoCandidates(tracks, wanted);
+    const rejected = /\b(lyrics?|official\s+audio|audio\s+only|slowed|reverb|instrumental|type\s+beat|reaction)\b/i;
+    const fallback = tracks.filter((track) => !rejected.test(`${track.title} ${track.artist}`));
+    const pool = ranked.length > 0 ? ranked : fallback.length > 0 ? fallback : tracks;
+    const first = pool.find((track) => track.sourceId) ?? pool[0];
     if (!first?.sourceId) {
       res.status(404).json({ error: 'No matching music video found' });
       return;
@@ -1199,7 +1280,9 @@ app.get('/api/youtube/video', async (req: Request, res: Response) => {
     res.setHeader('Cache-Control', 'public, max-age=600');
     const progressive = await resolveProgressiveMp4(first.sourceId).catch(() => null);
     res.json({
-      query,
+      query: searchQuery,
+      canonicalArtist: canonicalArtist || undefined,
+      canonicalTitle: canonicalTitle || undefined,
       videoId: first.sourceId,
       title: first.title,
       author: first.artist,
@@ -1383,9 +1466,11 @@ app.get('/api/taste/soundcloud', async (req: Request, res: Response) => {
     );
     const rawTracks = Array.isArray(tracksData.collection) ? tracksData.collection : [];
     const now = Date.now();
-    const tracks = rawTracks
-      .filter((item) => Array.isArray((item.media as { transcodings?: unknown[] } | undefined)?.transcodings))
-      .map((item, index) => soundCloudTrackToClient(item as Parameters<typeof soundCloudTrackToClient>[0], now + index));
+    const tracks = await enrichTracksSafe(
+      rawTracks
+        .filter((item) => Array.isArray((item.media as { transcodings?: unknown[] } | undefined)?.transcodings))
+        .map((item, index) => soundCloudTrackToClient(item as Parameters<typeof soundCloudTrackToClient>[0], now + index)),
+    );
     const seeds = new Set<string>();
     for (const track of tracks) {
       if (track.genre) seeds.add(track.genre);
@@ -1473,9 +1558,11 @@ async function fetchLrclibLyrics(title: string, artist: string): Promise<string>
 async function handleDownload(req: Request, res: Response): Promise<void> {
   const params = readDownloadParams(req);
   const { source, id, url } = params;
-  let title = params.title;
-  let artist = params.artist;
-  let album = params.album;
+  const parsedInput = parseTrackMetadata({ title: params.title, artist: params.artist, album: params.album });
+  const inputAlbumDirty = !params.album || isJunkAlbum(params.album);
+  let title = params.title && parsedInput.title !== 'Untitled' ? parsedInput.title : '';
+  let artist = params.artist && parsedInput.artist !== 'Unknown Artist' ? parsedInput.artist : '';
+  let album = inputAlbumDirty ? '' : parsedInput.album;
   let genre = params.genre;
   let year = params.year;
   let trackNumber = params.trackNumber;
@@ -1495,7 +1582,7 @@ async function handleDownload(req: Request, res: Response): Promise<void> {
         const stream = await resolveSoundCloudStream(id, soundCloudOverride(req));
         if (!title) title = stream.title;
         if (!artist) artist = stream.artist;
-        if (!album) album = stream.album || 'SoundCloud Singles';
+        if (!album && stream.album && !isJunkAlbum(stream.album)) album = stream.album;
         if (!genre && stream.genre) genre = stream.genre;
         if (!coverUrl && stream.coverArt) coverUrl = upgradeArtwork(stream.coverArt);
       } catch {
@@ -1503,7 +1590,6 @@ async function handleDownload(req: Request, res: Response): Promise<void> {
       }
     } else if (source === 'audiomack' && id) {
       audio = await fetchAudiomackAudio(id);
-      if (!album) album = 'Audiomack';
     } else if (source === 'youtube' && id) {
       // Internal fetch of our own audio-stream proxy (m4a preferred, webm fallback).
       const streamRes = await fetch(
@@ -1518,7 +1604,6 @@ async function handleDownload(req: Request, res: Response): Promise<void> {
       const headerMime = (streamRes.headers.get('content-type') || '').split(';')[0]?.trim() ?? '';
       const isWebm = headerMime.includes('webm');
       audio = { buffer, mime: headerMime || 'audio/mp4', ext: isWebm ? 'webm' : 'm4a', isMp3: false };
-      if (!album) album = 'YouTube';
     } else if (url) {
       const target = url.startsWith('/api/') ? `http://127.0.0.1:${PORT}${url}` : url;
       audio = await fetchRemoteAudio(target);
@@ -1527,15 +1612,18 @@ async function handleDownload(req: Request, res: Response): Promise<void> {
       return;
     }
 
-    // Tier 1: Apple iTunes Search API upgrades missing fields (incl. 1000x1000 cover).
+    // Tier 1: Apple iTunes Search API replaces dirty upload metadata with
+    // official studio title, artist, album, release year and 1000x1000 cover art.
     if (title && artist) {
-      const itunes = await withTimeout(findBestItunesTrack(artist, title, album).catch(() => null), 9000, null);
+      const itunes = await withTimeout(enrichTrackMetadata(artist, title, album).catch(() => null), 9000, null);
       if (itunes) {
-        if (!album && itunes.album?.trim()) album = itunes.album.trim();
-        if (!year && itunes.year) year = String(itunes.year);
-        if (!genre && itunes.genre?.trim()) genre = itunes.genre.trim();
-        if (!trackNumber && itunes.trackNumber) trackNumber = String(itunes.trackNumber);
-        if (!coverUrl && itunes.artworkFull?.trim()) coverUrl = itunes.artworkFull.trim();
+        if (itunes.officialTitle) title = itunes.officialTitle;
+        if (itunes.officialArtist) artist = itunes.officialArtist;
+        if (itunes.officialAlbum) album = itunes.officialAlbum;
+        if (itunes.year) year = String(itunes.year);
+        if (itunes.genre?.trim()) genre = itunes.genre.trim();
+        if (itunes.trackNumber) trackNumber = String(itunes.trackNumber);
+        if (itunes.artworkFull?.trim()) coverUrl = itunes.artworkFull.trim();
       }
     }
 
@@ -1547,7 +1635,7 @@ async function handleDownload(req: Request, res: Response): Promise<void> {
     const prepared = await prepareTaggedDownload(audio, {
       title: title || 'Untitled',
       artist: artist || 'Unknown Artist',
-      album: album || 'Unknown Album',
+      album: album || 'Single',
       genre,
       year,
       trackNumber,
@@ -1578,19 +1666,26 @@ app.post('/api/download', handleDownload);
 // ===== Spotify export matching (iTunes metadata + SoundCloud / Audiomack / YouTube) =====
 
 app.get('/api/spotify/match', async (req: Request, res: Response) => {
-  const title = queryString(req.query.title);
-  const artist = queryString(req.query.artist);
-  const album = queryString(req.query.album);
-  if (!title || !artist) {
+  const rawTitle = queryString(req.query.title);
+  const rawArtist = queryString(req.query.artist);
+  const rawAlbum = queryString(req.query.album);
+  if (!rawTitle || !rawArtist) {
     res.status(400).json({ error: 'Both title and artist are required' });
     return;
   }
   try {
-    const official = await findBestItunesTrack(artist, title, album).catch(() => null);
-    const wantedTitle = official?.title || title;
-    const wantedArtist = official?.artist || artist;
-    const wantedDurationMs = official?.trackTimeMillis;
-    const query = `${wantedArtist} ${wantedTitle}`.trim();
+    const parsed = parseTrackMetadata({ title: rawTitle, artist: rawArtist, album: rawAlbum });
+    const wantedTitle = parsed.title;
+    const wantedArtist = parsed.artist;
+    const officialMeta = await enrichTrackMetadata(
+      wantedArtist,
+      wantedTitle,
+      isJunkAlbum(parsed.album) ? '' : parsed.album,
+    ).catch(() => null);
+    const canonicalTitle = officialMeta?.officialTitle || wantedTitle;
+    const canonicalArtist = officialMeta?.officialArtist || wantedArtist;
+    const wantedDurationMs = officialMeta?.durationMillis;
+    const query = `${canonicalArtist} ${canonicalTitle}`.trim();
     const [scResult, amResult, ytResult] = await Promise.allSettled([
       searchSoundCloud(query, 1, 8, soundCloudOverride(req)),
       searchAudiomack(query, 1, 8),
@@ -1599,10 +1694,11 @@ app.get('/api/spotify/match', async (req: Request, res: Response) => {
     const noise = /\b(type\s*beat|free\s*beat|instrumental|slowed|reverb|sped\s*up)\b/i;
     const candidates: Array<{ track: ClientTrack; score: number }> = [];
     const consider = (tracks: ClientTrack[], bonus: number) => {
-      for (const track of tracks) {
+      for (const rawTrack of tracks) {
+        const track = cleanClientTrack(rawTrack);
         if (!track.title || noise.test(track.title)) continue;
         let score = scoreTrackMatch(
-          { title: wantedTitle, artist: wantedArtist, durationMs: wantedDurationMs },
+          { title: canonicalTitle, artist: canonicalArtist, durationMs: wantedDurationMs },
           { title: track.title, artist: track.artist, duration: track.duration || undefined },
         );
         score += bonus;
@@ -1617,20 +1713,27 @@ app.get('/api/spotify/match', async (req: Request, res: Response) => {
     if (ytResult.status === 'fulfilled') consider(ytResult.value, 0);
     candidates.sort((a, b) => b.score - a.score);
     const best = candidates[0];
+    const matched = Boolean(best && best.score >= 3.5);
+    const matchedTrack =
+      matched && best
+        ? officialMeta
+          ? applyMetadataToClientTrack(cleanClientTrack(best.track), officialMeta)
+          : cleanClientTrack(best.track)
+        : null;
     res.setHeader('Cache-Control', 'public, max-age=300');
     res.json({
-      matched: Boolean(best && best.score >= 3.5),
-      match: best && best.score >= 3.5 ? best.track : null,
+      matched,
+      match: matchedTrack,
       score: best?.score ?? 0,
-      source: best && best.score >= 3.5 ? best.track.source : null,
-      official: official
+      source: matchedTrack ? matchedTrack.source : null,
+      official: officialMeta
         ? {
-            title: official.title,
-            artist: official.artist,
-            album: official.album,
-            year: official.year,
-            durationMillis: official.trackTimeMillis,
-            artworkFull: official.artworkFull,
+            title: officialMeta.officialTitle,
+            artist: officialMeta.officialArtist,
+            album: officialMeta.officialAlbum,
+            year: officialMeta.year,
+            durationMillis: officialMeta.durationMillis,
+            artworkFull: officialMeta.artworkFull,
           }
         : null,
     });
@@ -1823,7 +1926,8 @@ app.post('/api/ai/playlist', async (req: Request, res: Response) => {
           }
         : undefined,
     });
-    res.json(result);
+    const tracks = Array.isArray(result.tracks) ? await enrichTracksSafe(result.tracks) : [];
+    res.json({ ...result, tracks });
   } catch (error) {
     console.error('[ai] playlist generation failed:', error);
     res.status(502).json({ error: errorMessage(error) || 'AI playlist generation failed' });

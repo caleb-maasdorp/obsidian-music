@@ -338,7 +338,7 @@ function ArtistPage({ artistId, name }: { artistId?: number; name: string }) {
           </SectionCard>
         ) : (
           <SectionCard className="p-2 sm:p-3">
-            <div className="flex flex-col gap-0.5">
+            <div className="stagger-list flex flex-col gap-0.5">
               {topSongs.map((song, index) => {
                 const key = `song-${song.trackId}-${index}`;
                 const busy = busyKey === key;
@@ -414,7 +414,7 @@ function ArtistPage({ artistId, name }: { artistId?: number; name: string }) {
             <p className="py-4 text-center text-xs text-[var(--text-muted)]">No albums or singles found in the catalog.</p>
           </SectionCard>
         ) : (
-          <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
+          <div className="stagger-list grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
             {albums.map((album) => (
               <AlbumTile
                 key={album.id}
@@ -439,7 +439,7 @@ function ArtistPage({ artistId, name }: { artistId?: number; name: string }) {
             <p className="py-4 text-center text-xs text-[var(--text-muted)]">No related artists found right now.</p>
           </SectionCard>
         ) : (
-          <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-6">
+          <div className="stagger-list grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-6">
             {related.map((item) => (
               <RelatedArtistCard key={`${item.id}-${item.name}`} artist={item} taste={taste} setTaste={setTaste} />
             ))}
@@ -737,7 +737,7 @@ function AlbumPage({ albumId, title, artist }: { albumId?: number; title: string
         {tracks.length === 0 ? (
           <p className="py-6 text-center text-xs text-[var(--text-muted)]">No tracks found for this album.</p>
         ) : (
-          <div className="flex flex-col gap-0.5">
+          <div className="stagger-list flex flex-col gap-0.5">
             {tracks.map((track, index) => {
               const key = `track-${track.trackId}-${index}`;
               const busy = busyKey === key;

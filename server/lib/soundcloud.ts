@@ -21,6 +21,7 @@ import {
   USER_AGENT,
   type ClientTrack,
 } from './common.ts';
+import { parseTrackMetadata } from './metadata.ts';
 
 const SC_ORIGIN = 'https://soundcloud.com';
 const SC_API = 'https://api-v2.soundcloud.com';
@@ -230,8 +231,13 @@ export function soundCloudTrackToClient(track: ScTrack, addedAt = Date.now()): C
     .map((tag) => tag.trim())
     .filter(Boolean);
   const genre = (track.genre ?? '').trim();
-  const artist = track.user?.username?.trim() || track.user?.full_name?.trim() || 'Unknown Artist';
-  const title = track.title?.trim() || 'Untitled';
+  const parsed = parseTrackMetadata({
+    title: track.title?.trim() || 'Untitled',
+    artist: track.user?.username?.trim() || track.user?.full_name?.trim() || '',
+    album: genre || 'Single',
+  });
+  const artist = parsed.artist;
+  const title = parsed.title;
   const durationMs = track.full_duration ?? track.duration ?? 0;
   const coverArt = upgradeArtwork(track.artwork_url) || upgradeArtwork(track.user?.avatar_url);
   const artistAvatar = upgradeArtwork(track.user?.avatar_url);
@@ -239,7 +245,7 @@ export function soundCloudTrackToClient(track: ScTrack, addedAt = Date.now()): C
     id: `soundcloud:${id}`,
     title,
     artist,
-    album: genre || 'SoundCloud Underground',
+    album: parsed.album,
     duration: Math.round(Number(durationMs) / 1000),
     coverArt,
     audioUrl: `/api/soundcloud/stream?id=${id}`,
@@ -595,8 +601,13 @@ export async function resolveSoundCloudStream(trackId: string, override = ''): P
   const id = String(trackId).replace(/^soundcloud:/, '').replace(/[^0-9]/g, '');
   if (!id) throw new Error('A numeric SoundCloud track id is required');
   const remote = await resolveRemote(id, override);
-  const title = remote.track.title?.trim() || 'SoundCloud Track';
-  const artist = remote.track.user?.username?.trim() || 'Unknown Artist';
+  const parsedMeta = parseTrackMetadata({
+    title: remote.track.title?.trim() || 'SoundCloud Track',
+    artist: remote.track.user?.username?.trim() || '',
+    album: remote.track.genre?.trim() || 'Single',
+  });
+  const title = parsedMeta.title;
+  const artist = parsedMeta.artist;
   const duration = Math.round(Number(remote.track.full_duration ?? remote.track.duration ?? 0) / 1000);
   const tags = (remote.track.tag_list ?? '')
     .split(/\s*,\s*/)
@@ -605,7 +616,7 @@ export async function resolveSoundCloudStream(trackId: string, override = ''): P
   const coverArt = upgradeArtwork(remote.track.artwork_url) || upgradeArtwork(remote.track.user?.avatar_url);
   const extra = {
     coverArt,
-    album: remote.track.genre?.trim() || 'SoundCloud Underground',
+    album: parsedMeta.album,
     genre: tags[0] || remote.track.genre?.trim() || undefined,
     tags,
     shareUrl: remote.track.permalink_url,

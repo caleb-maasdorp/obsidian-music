@@ -66,7 +66,16 @@ export function App() {
       <div className="app-main">
         <TopBar online={online} />
         <main className="app-content mx-auto w-full max-w-[1440px] px-4 pt-4 sm:px-6 lg:px-8">
-          {profilePage ? <ProfilePage page={profilePage} /> : <ActiveView view={activeView} />}
+          <div
+            key={
+              profilePage
+                ? `profile-${profilePage.type}-${profilePage.id ?? (profilePage.type === 'artist' ? profilePage.name : profilePage.title)}`
+                : `view-${activeView}`
+            }
+            className="animate-fade-slide-up"
+          >
+            {profilePage ? <ProfilePage page={profilePage} /> : <ActiveView view={activeView} />}
+          </div>
         </main>
       </div>
 

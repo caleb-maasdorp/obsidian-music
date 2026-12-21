@@ -26,6 +26,7 @@ import {
 import { useStore } from '../store';
 import type { CatalogAlbum, CatalogArtist, SpotifyEntry, Track } from '../types';
 import { cx, formatTime } from '../utils/format';
+import { sanitizeTrack } from '../utils/metadata';
 import { PLACEHOLDER_COVER } from '../utils/placeholder';
 import { parseSpotifyExport } from '../utils/spotify';
 import {
@@ -62,11 +63,11 @@ function toTrack(raw: RawServerTrack, fallbackSource: 'soundcloud' | 'audiomack'
     source === 'youtube'
       ? raw.audioUrl || `/api/youtube/audio-stream?videoId=${sourceId}`
       : raw.audioUrl || (source === 'audiomack' ? `/api/audiomack/stream?id=${sourceId}` : `/api/soundcloud/stream?id=${sourceId}`);
-  return {
+  return sanitizeTrack({
     id: rawId,
     title: raw.title.trim() || 'Untitled',
     artist: raw.artist?.trim() || 'Unknown Artist',
-    album: raw.album?.trim() || (source === 'audiomack' ? 'Audiomack' : source === 'youtube' ? 'YouTube Music' : 'SoundCloud Underground'),
+    album: raw.album?.trim() || 'Single',
     duration: Number(raw.duration) || 0,
     coverArt: raw.coverArt || PLACEHOLDER_COVER,
     audioUrl: audioUrl ? resolveApiUrl(audioUrl) : undefined,
@@ -74,7 +75,7 @@ function toTrack(raw: RawServerTrack, fallbackSource: 'soundcloud' | 'audiomack'
     sourceId,
     shareUrl: raw.shareUrl,
     addedAt: raw.addedAt ?? Date.now() + index,
-  };
+  });
 }
 
 function interleave<T>(groups: T[][]): T[] {
@@ -424,7 +425,7 @@ export function HomeView() {
       return <p className="py-6 text-xs text-[var(--text-muted)]">{emptyLabel}</p>;
     }
     return (
-      <div className="scroll-area flex gap-4 overflow-x-auto px-1 pb-3 pt-1">
+      <div className="stagger-list scroll-area flex gap-4 overflow-x-auto px-1 pb-3 pt-1">
         {items.map((track) => {
           const isCurrent = currentTrackId === track.id;
           return (
@@ -466,7 +467,7 @@ export function HomeView() {
   };
 
   const renderArtistCards = (artists: CatalogArtist[]) => (
-    <div className="scroll-area flex gap-4 overflow-x-auto px-1 pb-3 pt-1">
+    <div className="stagger-list scroll-area flex gap-4 overflow-x-auto px-1 pb-3 pt-1">
       {artists.map((artist) => {
         const following = isFollowing(artist.name);
         const portrait = artist.avatarUrl || artist.coverArt;
@@ -506,7 +507,7 @@ export function HomeView() {
   );
 
   const renderAlbumCards = (albums: CatalogAlbum[]) => (
-    <div className="scroll-area flex gap-4 overflow-x-auto px-1 pb-3 pt-1">
+    <div className="stagger-list scroll-area flex gap-4 overflow-x-auto px-1 pb-3 pt-1">
       {albums.map((album) => (
         <div key={album.id} className="media-card group w-36 flex-shrink-0 rounded-2xl sm:w-40">
           <button

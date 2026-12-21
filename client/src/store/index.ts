@@ -23,6 +23,7 @@ import type {
 import { DEFAULT_API_SETTINGS, loadApiSettings, saveApiSettings } from '../utils/apiSettings';
 import { clamp, uid } from '../utils/format';
 import { idbStorage } from '../utils/idb';
+import { enrichTrackMetadataClient, hasDirtyMetadata, sanitizeTrack } from '../utils/metadata';
 
 export interface PlayerState {
   currentTrack: Track | null;
@@ -187,6 +188,49 @@ const initialSubsonic: SubsonicConfig = { url: '', username: '', password: '' };
 
 let toastCounter = 0;
 let toastTimer: ReturnType<typeof setTimeout> | null = null;
+
+// Tracks loaded from persisted storage with placeholder / upload-noise metadata.
+// They are cleaned synchronously in `merge` and enriched via iTunes right after
+// hydration so saved Library and Playlists resolve real studio metadata.
+const dirtyLoadedIds = new Set<string>();
+const metadataAttempted = new Set<string>();
+let metadataCleanupPromise: Promise<void> | null = null;
+
+function resolveDirtyStoredTracks(): Promise<void> {
+  if (metadataCleanupPromise) return metadataCleanupPromise;
+  metadataCleanupPromise = (async () => {
+    const ids = Array.from(dirtyLoadedIds);
+    dirtyLoadedIds.clear();
+    if (ids.length === 0) return;
+    const idSet = new Set(ids);
+    const targets = useStore
+      .getState()
+      .library.filter(
+        (track) => idSet.has(track.id) && !metadataAttempted.has(track.id) && track.source !== 'local-device',
+      );
+    let cursor = 0;
+    const workers = Array.from({ length: Math.min(4, targets.length) }, async () => {
+      while (cursor < targets.length) {
+        const track = targets[cursor];
+        cursor += 1;
+        metadataAttempted.add(track.id);
+        const enriched = await enrichTrackMetadataClient(track).catch(() => null);
+        if (!enriched) continue;
+        useStore.getState().updateTrack(track.id, {
+          title: enriched.title,
+          artist: enriched.artist,
+          album: enriched.album,
+          year: enriched.year,
+          coverArt: enriched.coverArt,
+          genre: enriched.genre,
+          duration: enriched.duration || track.duration,
+        });
+      }
+    });
+    await Promise.all(workers);
+  })();
+  return metadataCleanupPromise;
+}
 
 type PersistedState = Pick<
   AppState,
@@ -776,9 +820,20 @@ export const useStore = create<AppState>()(
       merge: (persistedState, currentState) => {
         const saved = (persistedState ?? {}) as Partial<PersistedState>;
         const savedPlayer = saved.player;
+        const rawLibrary = Array.isArray(saved.library) ? saved.library : currentState.library;
+        const cleanTrack = (track: Track): Track => {
+          if (track && hasDirtyMetadata(track)) dirtyLoadedIds.add(track.id);
+          return track ? sanitizeTrack(track) : track;
+        };
+        const savedQueue = Array.isArray(savedPlayer?.queue)
+          ? (savedPlayer.queue as Track[]).map(cleanTrack)
+          : [];
+        const savedCurrentTrack = savedPlayer?.currentTrack
+          ? cleanTrack(savedPlayer.currentTrack as Track)
+          : null;
         return {
           ...currentState,
-          library: Array.isArray(saved.library) ? saved.library : currentState.library,
+          library: rawLibrary.map(cleanTrack),
           likedIds: Array.isArray(saved.likedIds) ? saved.likedIds : currentState.likedIds,
           playlists: Array.isArray(saved.playlists) ? saved.playlists : currentState.playlists,
           theme: saved.theme ?? currentState.theme,
@@ -804,9 +859,9 @@ export const useStore = create<AppState>()(
             previewStopAt: null,
             eqBands: { ...DEFAULT_EQ, ...(savedPlayer?.eqBands ?? {}) },
             eqEnabled: Boolean(savedPlayer?.eqEnabled),
-            queue: Array.isArray(savedPlayer?.queue) ? savedPlayer.queue : [],
+            queue: savedQueue,
             queueIndex: typeof savedPlayer?.queueIndex === 'number' ? savedPlayer.queueIndex : -1,
-            currentTrack: savedPlayer?.currentTrack ?? null,
+            currentTrack: savedCurrentTrack,
             playNonce: 0,
             seekNonce: 0,
           },
@@ -815,3 +870,12 @@ export const useStore = create<AppState>()(
     },
   ),
 );
+
+// Run the load-time iTunes cleanup for persisted dirty tracks once hydration finishes.
+if (useStore.persist.hasHydrated()) {
+  void resolveDirtyStoredTracks();
+} else {
+  useStore.persist.onFinishHydration(() => {
+    void resolveDirtyStoredTracks();
+  });
+}

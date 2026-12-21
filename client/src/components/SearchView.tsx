@@ -24,6 +24,7 @@ import { useDownloadTrack, useOfflineCacheTrack } from '../hooks/useTrackActions
 import { useStore } from '../store';
 import type { CatalogAlbum, CatalogArtist, Track } from '../types';
 import { cx, formatTime } from '../utils/format';
+import { sanitizeTrack } from '../utils/metadata';
 import { PLACEHOLDER_COVER } from '../utils/placeholder';
 import { loadTaste, toggleFollowedArtist, takeSearchIntent } from '../utils/taste';
 import { Cover, IconButton, SectionCard, SourceBadge } from './common';
@@ -87,11 +88,11 @@ function normalizeServerTrack(raw: ServerTrack, fallbackSource: SourceFilter, in
     source === 'youtube'
       ? raw.audioUrl || ''
       : raw.audioUrl || (source === 'audiomack' ? `/api/audiomack/stream?id=${sourceId}` : `/api/soundcloud/stream?id=${sourceId}`);
-  return {
+  return sanitizeTrack({
     id: rawId,
     title: raw.title.trim() || 'Untitled',
     artist: raw.artist?.trim() || 'Unknown Artist',
-    album: raw.album?.trim() || (source === 'audiomack' ? 'Audiomack' : source === 'youtube' ? 'YouTube' : 'SoundCloud Underground'),
+    album: raw.album?.trim() || 'Single',
     duration: Number(raw.duration) || 0,
     coverArt: raw.coverArt || PLACEHOLDER_COVER,
     audioUrl: audioUrl ? resolveApiUrl(audioUrl) : undefined,
@@ -101,7 +102,7 @@ function normalizeServerTrack(raw: ServerTrack, fallbackSource: SourceFilter, in
     year: raw.year,
     shareUrl: raw.shareUrl,
     addedAt: raw.addedAt ?? Date.now() + index,
-  };
+  });
 }
 
 interface CommunityPlaylist {
@@ -528,7 +529,7 @@ export function SearchView() {
               </button>
             </div>
             <SectionCard className="p-2 sm:p-3">
-              <div className="flex flex-col gap-0.5">
+              <div className="stagger-list flex flex-col gap-0.5">
                 {tracks.map((track) => {
                   const added = addedIds.has(track.id);
                   const isYouTube = track.source === 'youtube' || !track.audioUrl;
@@ -628,7 +629,7 @@ export function SearchView() {
                           <MoreHorizontal size={16} />
                         </IconButton>
                         {openMenuId === track.id ? (
-                          <div className="absolute right-0 top-full z-30 mt-1 w-48 rounded-2xl border border-white/10 bg-black/55 p-1.5 shadow-2xl backdrop-blur-2xl">
+                          <div className="popover-surface absolute right-0 top-full z-30 mt-1 w-48 rounded-2xl border border-white/10 bg-black/55 p-1.5 shadow-2xl backdrop-blur-2xl">
                             {isYouTube ? (
                               track.shareUrl ? (
                                 <a
@@ -719,7 +720,7 @@ export function SearchView() {
             </div>
           </SectionCard>
         ) : (
-          <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+          <div className="stagger-list grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
             {playlists.map((playlist) => {
               const expanded = expandedPlaylist === playlist.id;
               const busy = playlistBusy === playlist.id;
@@ -824,7 +825,7 @@ export function SearchView() {
             </div>
           </SectionCard>
         ) : (
-          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+          <div className="stagger-list grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
             {artists.map((artist) => {
               const following = isFollowing(artist.name);
               const portrait = artist.avatarUrl || artist.coverArt;
@@ -881,7 +882,7 @@ export function SearchView() {
             </div>
           </SectionCard>
         ) : (
-          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+          <div className="stagger-list grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
             {albums.map((album) => (
               <div
                 key={album.id}

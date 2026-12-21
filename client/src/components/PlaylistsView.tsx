@@ -399,7 +399,7 @@ export function PlaylistsView() {
               }
             />
           ) : (
-            <div className="flex flex-col gap-0.5">
+            <div className="stagger-list flex flex-col gap-0.5">
               {playlistTracks.map((track, index) => (
                 <TrackRow
                   key={track.id}
@@ -805,7 +805,7 @@ export function PlaylistsView() {
           />
         </SectionCard>
       ) : (
-        <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+        <div className="stagger-list grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
           {playlists.map((item) => {
             const tracks = item.trackIds
               .map((id) => libraryById.get(id))
