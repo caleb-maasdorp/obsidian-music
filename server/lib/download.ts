@@ -4,8 +4,15 @@
  * with node-id3, and build attachment headers.
  */
 
+import { createRequire } from 'node:module';
+import { spawn } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import NodeID3 from 'node-id3';
 import { USER_AGENT } from './common.ts';
+
+const moduleRequire = createRequire(import.meta.url);
 
 type Id3Tags = Parameters<typeof NodeID3.write>[0];
 
@@ -71,7 +78,8 @@ export function inferAudioFormat(buffer: Buffer, mimeHint = '', url = ''): { mim
     return { mime: mime.includes('mpegurl') ? 'audio/mp4' : 'audio/mp4', ext: 'm4a', isMp3: false };
   }
   if (mime.includes('flac') || looksFlac) return { mime: 'audio/flac', ext: 'flac', isMp3: false };
-  if (mime.includes('ogg') || mime.includes('opus') || looksOgg) return { mime: 'audio/ogg', ext: 'ogg', isMp3: false };
+  if (mime.includes('webm') || mime.includes('opus')) return { mime: 'audio/webm', ext: 'webm', isMp3: false };
+  if (mime.includes('ogg') || looksOgg) return { mime: 'audio/ogg', ext: 'ogg', isMp3: false };
   if (mime.includes('wav') || looksWav) return { mime: 'audio/wav', ext: 'wav', isMp3: false };
   if (/\.mp3(?:$|\?)/i.test(url)) return { mime: 'audio/mpeg', ext: 'mp3', isMp3: true };
   if (/\.(?:m4a|mp4)(?:$|\?)/i.test(url)) return { mime: 'audio/mp4', ext: 'm4a', isMp3: false };
@@ -170,69 +178,130 @@ interface TimedLyric {
 }
 
 /**
- * Transcodes non-MP3 audio (m4a, mp4, aac, webm, opus) to 320kbps MP3
- * using ffmpeg-static. Returns a Buffer containing the MP3 audio.
- * Falls back to returning the original buffer if transcoding fails.
+ * Resolves the ffmpeg-static binary path (string on all platforms, empty or
+ * null when the optional dependency could not be installed). Logs and
+ * returns the resolved string so callers can validate before spawning.
  */
-export async function transcodeToMp3(buffer: Buffer): Promise<Buffer> {
-  const ffmpegPath = require('ffmpeg-static');
-  const { spawn } = require('child_process');
-  const { tmpdir } = require('os');
-  const path = require('path');
-  const fs = require('fs');
+function resolveFfmpegPath(): string {
+  let resolved: string | null = '';
+  try {
+    resolved = moduleRequire('ffmpeg-static');
+  } catch (error) {
+    console.error('[ffmpeg-transcode] ffmpeg-static could not be required:', error instanceof Error ? error.message : error);
+    return '';
+  }
+  if (typeof resolved !== 'string' || !resolved) {
+    console.error('[ffmpeg-transcode] ffmpeg-static resolved to a falsy/invalid path:', resolved);
+    return '';
+  }
+  if (!fs.existsSync(resolved)) {
+    console.error('[ffmpeg-transcode] ffmpeg binary not found at:', resolved);
+    return '';
+  }
+  return resolved;
+}
 
-  const inputPath = path.join(tmpdir(), `obsidian-input-${Date.now()}${getExtensionFromMime(buffer)}.bin`);
-  const outputPath = path.join(tmpdir(), `obsidian-output-${Date.now()}.mp3`);
+/**
+ * Transcodes non-MP3 audio (m4a, mp4, aac, webm, opus) to 320kbps MP3
+ * using ffmpeg-static. MP4/M4A/WebM containers are always routed through
+ * seekable temp files in os.tmpdir() (stdin pipes can fail on MP4 `moov`
+ * atoms). All spawn errors and ffmpeg stderr are logged clearly; on
+ * failure the original buffer is returned so the download can still
+ * complete (untagged, original container).
+ */
+export async function transcodeToMp3(buffer: Buffer, extHint?: string): Promise<Buffer> {
+  const ffmpegPath = resolveFfmpegPath();
+  if (!ffmpegPath) {
+    // No usable ffmpeg binary - fall back to the original audio.
+    return buffer;
+  }
 
-  return new Promise((resolve, reject) => {
-    // Write input buffer to temp file
-    fs.writeFile(inputPath, buffer, (writeErr: any) => {
+  const stamp = Date.now();
+  const inputPath = path.join(os.tmpdir(), `obsidian-ffmpeg-in-${stamp}-${process.pid}${getExtensionFromMime(buffer, extHint)}`);
+  const outputPath = path.join(os.tmpdir(), `obsidian-ffmpeg-out-${stamp}-${process.pid}.mp3`);
+
+  const cleanup = (silent = false) => {
+    for (const file of [inputPath, outputPath]) {
+      try {
+        if (fs.existsSync(file)) fs.unlinkSync(file);
+      } catch (err) {
+        if (!silent) console.error('[ffmpeg-transcode] failed to remove temp file', file, err);
+      }
+    }
+  };
+
+  return new Promise((resolve) => {
+    // Write input buffer to a seekable temp file (MP4 moov atoms need seeking).
+    fs.writeFile(inputPath, buffer, (writeErr) => {
       if (writeErr) {
-        // Fall back to original buffer
+        console.error('[ffmpeg-transcode] failed to write input temp file:', writeErr);
+        cleanup();
         resolve(buffer);
         return;
       }
 
-      // Spawn ffmpeg process
-      const ffmpeg = spawn(ffmpegPath, [
-        '-y',           // Overwrite output file
-        '-i', inputPath,
-        '-vn',          // No video
-        '-acodec', 'libmp3lame',
-        '-b:a', '320k',
-        '-f', 'mp3',
-        outputPath,
-      ], { stdio: ['ignore', 'ignore', 'pipe'] });
+      let stderr = '';
+      let settled = false;
+      const finish = (mp3: Buffer) => {
+        if (settled) return;
+        settled = true;
+        cleanup(true);
+        resolve(mp3);
+      };
 
-      ffmpeg.on('error', (err: any) => {
-        // Clean up temp files and fall back
-        fs.unlinkSync(inputPath);
-        resolve(buffer);
+      // -vn: drop any video track. Seekable temp files in/out (stdin pipes
+      // fail on MP4/M4A `moov` atoms). libmp3lame @ 320kbps.
+      let ffmpeg: ReturnType<typeof spawn>;
+      try {
+        ffmpeg = spawn(
+          ffmpegPath,
+          ['-y', '-i', inputPath, '-vn', '-acodec', 'libmp3lame', '-b:a', '320k', '-f', 'mp3', outputPath],
+          { stdio: ['ignore', 'ignore', 'pipe'] },
+        );
+      } catch (err) {
+        console.error('[ffmpeg-transcode] spawn error:', err);
+        cleanup();
+        finish(buffer);
+        return;
+      }
+
+      ffmpeg.stderr?.on('data', (chunk: Buffer) => {
+        stderr += chunk.toString('utf8');
+        if (stderr.length > 8000) stderr = stderr.slice(-8000);
       });
 
-      ffmpeg.on('close', (code: any) => {
-        try {
-          // Clean up input file
-          fs.unlinkSync(inputPath);
+      ffmpeg.on('error', (err) => {
+        console.error('[ffmpeg-transcode] spawn error:', err);
+        if (stderr.trim()) console.error('[ffmpeg-transcode] stderr:', stderr.trim());
+        finish(buffer);
+      });
 
-          if (code === 0 && fs.existsSync(outputPath)) {
-            const mp3Buffer = fs.readFileSync(outputPath);
-            fs.unlinkSync(outputPath);
-            resolve(mp3Buffer);
-          } else {
-            // Fall back to original buffer
-            resolve(buffer);
+      ffmpeg.on('close', (code) => {
+        if (code === 0 && fs.existsSync(outputPath)) {
+          try {
+            const mp3 = fs.readFileSync(outputPath);
+            const isMp3 = mp3.subarray(0, 3).toString('latin1') === 'ID3' ||
+              (mp3.length > 1 && mp3[0] === 0xff && (mp3[1] & 0xe0) === 0xe0);
+            if (isMp3) {
+              finish(mp3);
+              return;
+            }
+            console.error('[ffmpeg-transcode] output is not a valid MP3 stream; serving original audio.');
+          } catch (err) {
+            console.error('[ffmpeg-transcode] failed to read transcoded file:', err);
           }
-        } catch {
-          resolve(buffer);
+        } else if (code !== 0) {
+          console.error(`[ffmpeg-transcode] ffmpeg exited with code ${code}:\n${stderr.trim()}`);
         }
+        finish(buffer);
       });
     });
   });
 }
 
-/** Infers file extension from MIME type for temp file creation. */
-function getExtensionFromMime(buffer: Buffer): string {
+/** Infers file extension from container magic bytes (or ext hint) for the temp input file. */
+function getExtensionFromMime(buffer: Buffer, extHint?: string): string {
+  if (extHint && extHint !== 'mp3') return `.${extHint}`;
   const fmt = inferAudioFormat(buffer);
   if (fmt.ext === 'm4a') return '.m4a';
   if (fmt.ext === 'webm') return '.webm';
@@ -280,7 +349,7 @@ export async function prepareTaggedDownload(audio: AudioPayload, meta: DownloadM
 
   // Transcode non-MP3 formats to 320kbps MP3 for ID3 tagging
   if (!audio.isMp3 && ext !== 'mp3') {
-    buffer = await transcodeToMp3(buffer);
+    buffer = await transcodeToMp3(buffer, ext);
     // After transcoding, treat as MP3
     ext = 'mp3';
     mime = 'audio/mpeg';
@@ -348,9 +417,9 @@ export async function prepareTaggedDownload(audio: AudioPayload, meta: DownloadM
 
   return {
     buffer,
-    mime: tagged ? 'audio/mpeg' : mime,
-    ext: tagged ? 'mp3' : ext,
-    fileName: tagged ? `${sanitizeDownloadName(`${title} - ${artist}`)}.mp3` : `${sanitizeDownloadName(`${title} - ${artist}`)}.${ext}`,
+    mime: 'audio/mpeg',
+    ext: 'mp3',
+    fileName: `${sanitizeDownloadName(`${title} - ${artist}`)}.mp3`,
     tagged,
     coverEmbedded,
     lyricsEmbedded,

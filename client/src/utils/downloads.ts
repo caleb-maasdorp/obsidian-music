@@ -294,7 +294,7 @@ export async function downloadTrackFile(track: Track): Promise<string> {
 
   const audio = await fetchTrackAudio(track);
   const blob = await embedID3Tags(audio, track);
-  const fileName = `${fallbackBase}.${audio.ext}`;
+  const fileName = `${fallbackBase}.mp3`;
   triggerBlobDownload(blob, fileName);
   return fileName;
 }
@@ -338,7 +338,7 @@ export async function downloadPlaylistFiles(
       // Local/offline tracks, or fallback when the server path fails.
       const audio = await fetchTrackAudio(track);
       const blob = await embedID3Tags(audio, track);
-      const fileName = `${prefix} - ${sanitizeFileName(track.title)} - ${sanitizeFileName(track.artist)}.${audio.ext}`;
+      const fileName = `${prefix} - ${sanitizeFileName(track.title)} - ${sanitizeFileName(track.artist)}.mp3`;
       triggerBlobDownload(blob, fileName);
       result.ok += 1;
     } catch (error) {
