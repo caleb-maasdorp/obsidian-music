@@ -472,7 +472,6 @@ export function PlaylistsView() {
                   context={playlistTracks}
                   onRemove={() => handleRemoveTrack(track.id)}
                   removeLabel="Remove from playlist"
-                  removeIcon="x"
                 />
               ))}
             </div>
