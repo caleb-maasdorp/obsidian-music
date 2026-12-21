@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type TouchEvent } from 'react';
 import {
-  BadgeCheck,
   Camera,
   ChevronDown,
   CloudDownload,
@@ -13,9 +12,7 @@ import {
   Pause,
   Pencil,
   Play,
-  Radio,
   Repeat,
-  Repeat1,
   Repeat2,
   Save,
   Search,
@@ -40,7 +37,7 @@ import { renderStoryCard } from '../utils/storyCard';
 import { Cover, EqBars, IconButton } from './common';
 import { LyricsSourceNote, LyricsView } from './LyricsView';
 
-type FsMode = 'visuals' | 'lyrics' | 'video';
+type FsMode = 'lyrics' | 'video';
 
 interface LrclibRow {
   id: number;
@@ -178,14 +175,12 @@ export function FullScreenPlayer() {
   const setABLoop = useStore((state) => state.setABLoop);
   const notify = useStore((state) => state.notify);
 
-  const [mode, setMode] = useState<FsMode>('visuals');
+  const [mode, setMode] = useState<FsMode>('lyrics');
   const [vinyl, setVinyl] = useState(false);
-  const [metaView, setMetaView] = useState<'official' | 'upload'>('official');
   const [enrichment, setEnrichment] = useState<EnrichedMetadata | null>(null);
-  const [enrichLoading, setEnrichLoading] = useState(false);
   const [palette, setPalette] = useState<string[]>(() => fallbackPalette('obsidian'));
   const track = player.currentTrack;
-  const lyricsEnabled = open && Boolean(track) && mode === 'lyrics';
+  const lyricsEnabled = open && Boolean(track);
   const { status, lyrics } = useTrackLyrics(lyricsEnabled ? track : null);
   const { busyId: downloadBusyId, download } = useDownloadTrack();
   const { busyId: cacheBusyId, cache } = useOfflineCacheTrack();
@@ -226,13 +221,12 @@ export function FullScreenPlayer() {
   const [videoTime, setVideoTime] = useState(0);
   const videoRef = useRef<HTMLVideoElement | null>(null);
 
-  // Reset to Visuals whenever the player opens for a different track.
+  // Reset to Lyrics whenever the player opens for a different track.
   useEffect(() => {
     if (open) {
-      setMode('visuals');
+      setMode('lyrics');
       setModal('none');
       setVinyl(false);
-      setMetaView('official');
       setShareReady(false);
       setShareError(null);
       setVideoStreamUrl(null);
@@ -249,19 +243,16 @@ export function FullScreenPlayer() {
   useEffect(() => {
     if (!open || !track) {
       setEnrichment(null);
-      setEnrichLoading(false);
       return;
     }
     const artist = (track.artist || '').trim();
     const title = (track.title || '').trim();
     if (!artist || !title || artist === 'Unknown Artist') {
       setEnrichment(null);
-      setEnrichLoading(false);
       return;
     }
     let cancelled = false;
     setEnrichment(null);
-    setEnrichLoading(true);
     const params = new URLSearchParams({ artist, title });
     const album = (track.album || '').trim();
     if (album && !['Unknown Album', 'SoundCloud Underground', 'Audiomack', 'YouTube', 'YouTube Music'].includes(album)) {
@@ -273,9 +264,6 @@ export function FullScreenPlayer() {
       })
       .catch(() => {
         if (!cancelled) setEnrichment(null);
-      })
-      .finally(() => {
-        if (!cancelled) setEnrichLoading(false);
       });
     return () => {
       cancelled = true;
@@ -500,8 +488,8 @@ export function FullScreenPlayer() {
   const handleVideoEnded = () => {
     setVideoPlaying(false);
     if (videoResumeRef.current) {
-      // Returning to Visuals resumes the track where the audio was paused.
-      switchMode('visuals');
+      // Returning to Lyrics resumes the track where the audio was paused.
+      switchMode('lyrics');
     }
   };
 
@@ -601,20 +589,6 @@ export function FullScreenPlayer() {
     [colorA, colorB, colorC, colorD],
   );
 
-  const sourceLabel = track
-    ? track.source === 'local-device'
-      ? 'Local device file'
-      : track.source === 'soundcloud'
-        ? 'SoundCloud underground upload'
-        : track.source === 'audiomack'
-          ? 'Audiomack upload'
-          : track.source === 'youtube'
-            ? 'YouTube'
-            : 'Original upload'
-    : '';
-  const officialYear =
-    enrichment?.year ??
-    (enrichment?.releaseDate ? Number(enrichment.releaseDate.slice(0, 4)) || undefined : undefined);
   const ringText = track
     ? `8SPINE \u00b7 ${track.title} \u00b7 ${track.artist} \u00b7 `.toUpperCase().slice(0, 64)
     : '';
@@ -635,7 +609,6 @@ export function FullScreenPlayer() {
   const downloading = track ? downloadBusyId === track.id : false;
   const caching = track ? cacheBusyId === track.id : false;
   const volumePct = Math.round((player.muted ? 0 : player.volume) * 100);
-  const RepeatIcon = player.repeat === 'one' ? Repeat1 : Repeat;
   const VolumeIcon = player.muted || player.volume === 0 ? VolumeX : player.volume < 0.5 ? Volume1 : Volume2;
 
   return (
@@ -699,6 +672,13 @@ export function FullScreenPlayer() {
           </p>
         </div>
         <IconButton
+          label="8SPINE spinning glass vinyl"
+          active={vinyl}
+          onClick={() => setVinyl((current) => !current)}
+        >
+          <Disc3 size={18} />
+        </IconButton>
+        <IconButton
           label="Equalizer"
           active={player.showEqualizer}
           onClick={() => setShowEqualizer(!player.showEqualizer)}
@@ -721,284 +701,355 @@ export function FullScreenPlayer() {
           </button>
         </div>
       ) : (
-        <>
-          {/* Mode switcher: [ Visuals ] | [ Lyrics ] | [ Music Video ] */}
-          <div className="relative z-10 flex flex-shrink-0 justify-center px-4">
-            <div className="inline-flex flex-wrap justify-center rounded-2xl border border-white/10 bg-black/35 p-1 backdrop-blur-xl">
-              {(
-                [
-                  ['visuals', 'Visuals', Disc3],
-                  ['lyrics', 'Lyrics', Mic2],
-                  ['video', 'Music Video', MonitorPlay],
-                ] as Array<[FsMode, string, typeof Disc3]>
-              ).map(([key, label, Icon], index) => (
-                <span key={key} className="inline-flex items-center">
-                  {index > 0 ? <span className="px-1 text-[10px] font-bold text-[var(--text-faint)]">|</span> : null}
-                  <button
-                    type="button"
-                    onClick={() => switchMode(key)}
-                    aria-pressed={mode === key}
-                    className={cx(
-                      'inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-bold transition-colors sm:px-4',
-                      mode === key
-                        ? 'bg-[var(--accent)] text-[var(--accent-contrast)]'
-                        : 'text-[var(--text-muted)] hover:text-[var(--text)]',
-                    )}
-                  >
-                    <Icon size={14} /> {label}
-                  </button>
-                </span>
-              ))}
-            </div>
-          </div>
-
-          {/* ===== Mode content ===== */}
-          {mode === 'visuals' ? (
-            <div className="scroll-area relative z-10 flex min-h-0 flex-1 flex-col items-center justify-center px-5 py-4">
-              <div className="my-auto flex w-full max-w-md flex-col items-center">
-                <div className="fs-art-float relative">
-                  <div
-                    className="absolute -inset-5 rounded-[40px] blur-3xl transition-opacity duration-700"
-                    style={{
-                      background: `linear-gradient(135deg, ${colorA}, ${colorB} 55%, transparent 85%)`,
-                      opacity: player.isPlaying ? 0.85 : 0.42,
-                    }}
-                    aria-hidden="true"
-                  />
-                  {vinyl ? (
-                    <div
-                      className={cx(
-                        'vinyl-shell fs-art-scale relative aspect-square h-[34vh] w-auto max-h-[34vh] md:h-[42vh] md:max-h-[42vh]',
-                        player.isPlaying && 'fs-art-playing',
-                      )}
-                      style={{ boxShadow: `0 34px 90px -24px ${colorA}, 0 0 0 1px rgba(255,255,255,0.12) inset` }}
-                    >
-                      <div className={cx('absolute inset-0', player.isPlaying && 'vinyl-spin')}>
-                        <div className="vinyl-grooves" />
-                        <svg viewBox="0 0 200 200" className="absolute inset-0 h-full w-full" aria-hidden="true">
-                          <defs>
-                            <path
-                              id="eight-spine-vinyl-ring"
-                              d="M 100,100 m -82,0 a 82,82 0 1,1 164,0 a 82,82 0 1,1 -164,0"
-                            />
-                          </defs>
-                          <text fill="rgba(255,255,255,0.34)" fontSize="6.4" fontWeight="700" letterSpacing="2.2">
-                            <textPath href="#eight-spine-vinyl-ring">{ringText}</textPath>
-                          </text>
-                        </svg>
-                        <div className="absolute inset-[29%] overflow-hidden rounded-full border border-white/20 shadow-2xl">
-                          <Cover
-                            src={track.coverArt}
-                            alt={track.album || track.title}
-                            rounded="rounded-full"
-                            className="h-full w-full"
-                          />
-                        </div>
-                        <div className="absolute left-1/2 top-1/2 h-5 w-5 -translate-x-1/2 -translate-y-1/2 rounded-full border border-white/25 bg-[var(--bg)]" />
-                      </div>
-                    </div>
-                  ) : (
-                    <div
-                      className={cx(
-                        'fs-art-scale relative aspect-square h-[34vh] w-auto max-h-[34vh] overflow-hidden rounded-[28px] border border-white/15 bg-black/30 md:h-[42vh] md:max-h-[42vh]',
-                        player.isPlaying && 'fs-art-playing',
-                      )}
-                      style={{ boxShadow: `0 30px 80px -18px ${colorA}, 0 0 0 1px rgba(255,255,255,0.06) inset` }}
-                    >
+        <div className="scroll-area relative z-10 flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-4 py-3 md:mx-auto md:grid md:max-w-6xl md:grid-cols-2 md:items-center md:gap-12 md:px-8 md:py-6">
+          {/* ===== Left: artwork, title, secondary actions, transport ===== */}
+          <div className="mx-auto flex w-full max-w-[420px] flex-col items-center gap-4 md:mx-0 md:max-w-none">
+            <div className="fs-art-float relative w-full">
+              <div
+                className="absolute -inset-5 rounded-[40px] blur-3xl transition-opacity duration-700"
+                style={{
+                  background: `linear-gradient(135deg, ${colorA}, ${colorB} 55%, transparent 85%)`,
+                  opacity: player.isPlaying ? 0.85 : 0.42,
+                }}
+                aria-hidden="true"
+              />
+              {vinyl ? (
+                <div
+                  className={cx(
+                    'vinyl-shell fs-art-scale relative mx-auto aspect-square w-full max-w-[380px] rounded-2xl shadow-2xl',
+                    player.isPlaying && 'fs-art-playing',
+                  )}
+                  style={{ boxShadow: `0 34px 90px -24px ${colorA}, 0 0 0 1px rgba(255,255,255,0.12) inset` }}
+                >
+                  <div className={cx('absolute inset-0', player.isPlaying && 'vinyl-spin')}>
+                    <div className="vinyl-grooves" />
+                    <svg viewBox="0 0 200 200" className="absolute inset-0 h-full w-full" aria-hidden="true">
+                      <defs>
+                        <path
+                          id="eight-spine-vinyl-ring"
+                          d="M 100,100 m -82,0 a 82,82 0 1,1 164,0 a 82,82 0 1,1 -164,0"
+                        />
+                      </defs>
+                      <text fill="rgba(255,255,255,0.34)" fontSize="6.4" fontWeight="700" letterSpacing="2.2">
+                        <textPath href="#eight-spine-vinyl-ring">{ringText}</textPath>
+                      </text>
+                    </svg>
+                    <div className="absolute inset-[29%] overflow-hidden rounded-full border border-white/20 shadow-2xl">
                       <Cover
                         src={track.coverArt}
                         alt={track.album || track.title}
-                        rounded="rounded-[28px]"
+                        rounded="rounded-full"
                         className="h-full w-full"
                       />
                     </div>
-                  )}
-                </div>
-
-                <div className="mt-6 w-full text-center">
-                  <h2 className="break-words text-xl font-extrabold leading-tight tracking-tight sm:text-2xl">
-                    {track.title}
-                  </h2>
-                  <p className="mt-1 truncate text-sm font-medium text-[var(--text-muted)]">
-                    {track.artist}
-                    {track.album && track.album !== 'Unknown Album' ? ` \u00b7 ${track.album}` : ''}
-                  </p>
-
-                  <div className="mt-3 flex flex-col items-center gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() => setMetaView((current) => (current === 'official' ? 'upload' : 'official'))}
-                      className={cx('chip', metaView === 'official' && 'active')}
-                      title="Toggle between official studio metadata and the original underground upload"
-                      aria-label="Toggle metadata source"
-                    >
-                      {metaView === 'official' ? <BadgeCheck size={13} /> : <Radio size={13} />}
-                      {metaView === 'official' ? 'Official Studio Metadata' : 'Original Underground Upload'}
-                    </button>
-                    <p className="min-h-[16px] max-w-sm truncate text-[11px] font-medium text-[var(--text-faint)]">
-                      {metaView === 'official' ? (
-                        enrichLoading ? (
-                          'Checking Apple Music catalog...'
-                        ) : enrichment?.enriched ? (
-                          <>
-                            {enrichment.officialArtist || track.artist}
-                            {' \u00b7 '}
-                            {enrichment.officialAlbum || 'Single'}
-                            {officialYear ? ` \u00b7 ${officialYear}` : ''}
-                            {enrichment.genre ? ` \u00b7 ${enrichment.genre}` : ''}
-                          </>
-                        ) : (
-                          'No official studio match \u2014 showing original upload details.'
-                        )
-                      ) : (
-                        <>
-                          {track.artist} {' \u00b7 '} {track.album || 'Unknown Album'}
-                          {track.year ? ` \u00b7 ${track.year}` : ''} {' \u00b7 '} {sourceLabel}
-                        </>
-                      )}
-                    </p>
+                    <div className="absolute left-1/2 top-1/2 h-5 w-5 -translate-x-1/2 -translate-y-1/2 rounded-full border border-white/25 bg-[var(--bg)]" />
                   </div>
                 </div>
-
-                <div className="mt-3 flex flex-wrap items-center justify-center gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() => toggleLike(track.id)}
-                    aria-pressed={liked}
-                    className={cx('chip active:scale-95', liked && 'active')}
-                    title={liked ? 'Remove from Liked' : 'Add to Liked'}
-                  >
-                    <Heart size={13} fill={liked ? 'currentColor' : 'none'} />
-                    {liked ? 'Liked' : 'Like'}
-                  </button>
-                  <button
-                    type="button"
-                    className="chip active:scale-95"
-                    disabled={downloading}
-                    onClick={() => void download(track)}
-                    title="Download tagged audio file"
-                  >
-                    {downloading ? <Loader2 size={13} className="animate-spin" /> : <Download size={13} />}
-                    Download
-                  </button>
-                  {!offline ? (
-                    <button
-                      type="button"
-                      className="chip active:scale-95"
-                      disabled={caching}
-                      onClick={() => void cache(track)}
-                      title="Save for offline playback"
-                    >
-                      {caching ? (
-                        <Loader2 size={13} className="animate-spin" />
-                      ) : (
-                        <CloudDownload size={13} />
-                      )}
-                      Offline
-                    </button>
-                  ) : (
-                    <span className="chip chip-static">
-                      <CloudDownload size={13} /> Saved offline
-                    </span>
+              ) : (
+                <div
+                  className={cx(
+                    'fs-art-scale relative mx-auto aspect-square w-full max-w-[380px] overflow-hidden rounded-2xl border border-white/15 bg-black/30 shadow-2xl',
+                    player.isPlaying && 'fs-art-playing',
                   )}
-                  <button
-                    type="button"
-                    onClick={() => setVinyl((current) => !current)}
-                    aria-pressed={vinyl}
-                    className={cx('chip active:scale-95', vinyl && 'active')}
-                    title="Toggle the 8SPINE spinning glass vinyl disc"
-                  >
-                    <Disc3 size={13} /> {vinyl ? 'Glass Vinyl' : '8SPINE Vinyl'}
-                  </button>
-                </div>
-              </div>
-            </div>
-          ) : mode === 'lyrics' ? (
-            <div className="relative z-10 flex min-h-0 flex-1 flex-col px-3 pb-2">
-              {/* Compact mini track header: small cover + title + artist, single row */}
-              <div className="flex items-center gap-3 mb-2">
-                {track && track.coverArt ? (
+                  style={{ boxShadow: `0 30px 80px -18px ${colorA}, 0 0 0 1px rgba(255,255,255,0.06) inset` }}
+                >
                   <Cover
                     src={track.coverArt}
                     alt={track.album || track.title}
-                    rounded="rounded-lg"
-                    className="h-10 w-10 object-cover"
+                    rounded="rounded-2xl"
+                    className="h-full w-full"
                   />
-                ) : (
-                  <div
-                    className="h-10 w-10 rounded-lg bg-[var(--surface-2)] flex items-center justify-center text-[var(--text-faint)]"
-                  >
-                    <Disc3 size={12} />
-                  </div>
-                )}
-                <div className="flex-1 min-w-0">
-                  <p className="text-[10px] font-bold uppercase tracking-[0.15em] text-[var(--text-faint)]">
-                    Now playing
-                  </p>
-                  <p className="text-sm font-medium text-[var(--text)] truncate">
-                    {track.title}
-                  </p>
-                  <p className="text-[10px] text-[var(--text-muted)] truncate">
-                    {track.artist}
-                  </p>
                 </div>
-              </div>
+              )}
+            </div>
 
-              <div className="flex flex-shrink-0 items-center justify-center gap-2 px-3 py-2">
-                <LyricsSourceNote lyrics={status === 'ready' ? lyrics : null} />
-                {status === 'loading' ? (
-                  <span className="inline-flex items-center gap-1.5 text-[11px] text-[var(--text-muted)]">
-                    <Loader2 size={12} className="animate-spin text-[var(--accent)]" /> Searching LRCLIB...
-                  </span>
-                ) : null}
-                <button type="button" className="btn btn-xs" onClick={openManualSearch}>
-                  <Search size={11} /> Search Lyrics
-                </button>
-                <button type="button" className="btn btn-xs" onClick={openCustomLyrics}>
-                  <Pencil size={11} /> Custom Lyrics
-                </button>
-              </div>
-              <div
-                className="min-h-0 flex-1"
-                style={
-                  status === 'ready' && lyrics?.type === 'lrc'
-                    ? {
-                        WebkitMaskImage:
-                          'linear-gradient(to bottom, transparent 0%, black 12%, black 88%, transparent 100%)',
-                        maskImage: 'linear-gradient(to bottom, transparent 0%, black 12%, black 88%, transparent 100%)',
-                      }
-                    : undefined
-                }
+            <div className="w-full text-center">
+              <h2 className="break-words text-xl font-extrabold leading-tight tracking-tight sm:text-2xl">
+                {track.title}
+              </h2>
+              <p className="mt-1 truncate text-sm font-medium text-[var(--text-muted)]">
+                {track.artist}
+                {track.album && track.album !== 'Unknown Album' ? ` \u00b7 ${track.album}` : ''}
+              </p>
+            </div>
+
+            {/* Consolidated secondary actions */}
+            <div className="flex flex-wrap items-center justify-center gap-3">
+              <button
+                type="button"
+                onClick={() => toggleLike(track.id)}
+                aria-pressed={liked}
+                className={cx('chip active:scale-95', liked && 'active')}
+                title={liked ? 'Remove from Liked' : 'Add to Liked'}
               >
-                {status === 'loading' ? (
-                  <div className="flex h-full flex-col items-center justify-center gap-3 text-[var(--text-muted)]">
-                    <Loader2 size={26} className="animate-spin text-[var(--accent)]" />
-                    <p className="text-sm">Looking up lyrics for {track.title}...</p>
-                  </div>
-                ) : (
-                  <LyricsView
-                    lyrics={status === 'ready' ? lyrics : null}
-                    currentTime={player.currentTime}
-                    onSeek={lyrics?.type === 'lrc' ? seekTo : undefined}
-                    size="full"
-                  />
-                )}
+                <Heart size={13} fill={liked ? 'currentColor' : 'none'} />
+                {liked ? 'Liked' : 'Like'}
+              </button>
+              {!offline ? (
+                <button
+                  type="button"
+                  className="chip active:scale-95"
+                  disabled={caching}
+                  onClick={() => void cache(track)}
+                  title="Save for offline playback"
+                >
+                  {caching ? (
+                    <Loader2 size={13} className="animate-spin" />
+                  ) : (
+                    <CloudDownload size={13} />
+                  )}
+                  Offline
+                </button>
+              ) : (
+                <span className="chip chip-static">
+                  <CloudDownload size={13} /> Saved offline
+                </span>
+              )}
+              <button
+                type="button"
+                className="chip active:scale-95"
+                disabled={downloading}
+                onClick={() => void download(track)}
+                title="Download tagged audio file"
+              >
+                {downloading ? <Loader2 size={13} className="animate-spin" /> : <Download size={13} />}
+                Download
+              </button>
+              <button
+                type="button"
+                onClick={cycleABLoop}
+                className={cx('chip active:scale-95', abStart != null && 'active')}
+                title="Loop a section: tap to set A, tap again to set B, tap to clear"
+                aria-pressed={abActive}
+              >
+                <Repeat2 size={13} /> {abLabel}
+              </button>
+              {abActive ? (
+                <button
+                  type="button"
+                  className="chip active:scale-95"
+                  onClick={() => setABLoop(null, null)}
+                  title="Clear A-B loop"
+                >
+                  <X size={12} /> Clear
+                </button>
+              ) : null}
+              <button
+                type="button"
+                onClick={() => setStudioPolish(!player.studioPolish)}
+                aria-pressed={player.studioPolish}
+                className={cx('chip active:scale-95', player.studioPolish && 'active')}
+                title="Studio Polish: gentle glue compression and warm low-end shelf"
+              >
+                <Waves size={13} /> Studio Polish {player.studioPolish ? 'On' : 'Off'}
+              </button>
+              <button
+                type="button"
+                className="chip active:scale-95"
+                onClick={() => {
+                  setShareError(null);
+                  setModal('share');
+                }}
+                title="Create a 9:16 story Share Card"
+              >
+                <Camera size={13} /> Share Card
+              </button>
+            </div>
+
+            {/* Scrubber */}
+            <div className="w-full">
+              <input
+                type="range"
+                className="range"
+                min={0}
+                max={Math.max(1, duration)}
+                step={0.1}
+                value={Math.min(scrubTime, Math.max(1, duration))}
+                disabled={duration <= 0}
+                onChange={(event) => {
+                  const value = Number(event.target.value);
+                  if (videoActive && videoRef.current) {
+                    videoRef.current.currentTime = value;
+                  } else {
+                    seekTo(value);
+                  }
+                }}
+                aria-label="Seek"
+                style={{ '--p': `${effectiveProgress}%` } as CSSProperties}
+              />
+              <div className="tabular-nums mt-1 flex items-center justify-between text-[11px] font-medium text-[var(--text-muted)]">
+                <span>{formatTime(scrubTime)}</span>
+                <span>{duration > 0 ? formatTime(duration) : '--:--'}</span>
               </div>
             </div>
-          ) : (
-            <div className="scroll-area relative z-10 flex min-h-0 flex-1 flex-col items-center justify-center px-4 py-4 sm:px-6">
-              <div className="w-full max-w-3xl">
-                <div className="mb-3 flex flex-wrap items-end justify-between gap-2">
-                  <div className="min-w-0">
-                    <p className="text-[10px] font-bold uppercase tracking-[0.18em] text-[var(--text-faint)]">
-                      Official Music Video
-                    </p>
-                    <p className="truncate text-sm font-semibold">
-                      {track.title} <span className="text-[var(--text-muted)]">&middot; {track.artist}</span>
-                    </p>
-                  </div>
-                  <span className="chip chip-static">Audio paused while video plays</span>
+
+            {/* Transport */}
+            <div className="flex items-center justify-center gap-3 sm:gap-4">
+              <IconButton
+                label={player.shuffle ? 'Shuffle on' : 'Shuffle off'}
+                active={player.shuffle}
+                onClick={toggleShuffle}
+              >
+                <Shuffle size={19} />
+              </IconButton>
+              <IconButton label="Previous track" onClick={previous}>
+                <SkipBack size={24} fill="currentColor" />
+              </IconButton>
+              <button
+                type="button"
+                onClick={() => {
+                  if (videoActive) toggleVideoPlay();
+                  else togglePlay();
+                }}
+                aria-label={
+                  videoActive ? (videoPlaying ? 'Pause video' : 'Play video') : player.isPlaying ? 'Pause' : 'Play'
+                }
+                className="flex h-14 w-14 flex-shrink-0 items-center justify-center rounded-full bg-[var(--accent)] text-[var(--accent-contrast)] shadow-2xl transition-transform duration-150 hover:scale-105 active:scale-95 sm:h-16 sm:w-16"
+              >
+                {videoActive ? (
+                  videoPlaying ? (
+                    <Pause size={26} fill="currentColor" />
+                  ) : (
+                    <Play size={26} fill="currentColor" className="translate-x-[2px]" />
+                  )
+                ) : player.isPlaying ? (
+                  <Pause size={26} fill="currentColor" />
+                ) : (
+                  <Play size={26} fill="currentColor" className="translate-x-[2px]" />
+                )}
+              </button>
+              <IconButton label="Next track" onClick={() => next(false)}>
+                <SkipForward size={24} fill="currentColor" />
+              </IconButton>
+              <button
+                type="button"
+                onClick={cycleRepeat}
+                title={`Repeat: ${player.repeat}`}
+                aria-label={`Repeat: ${player.repeat}`}
+                aria-pressed={player.repeat !== 'off'}
+                className="relative cursor-pointer rounded-xl p-2 transition-colors hover:bg-white/5"
+              >
+                <Repeat size={19} className={player.repeat !== 'off' ? 'text-emerald-400' : undefined} />
+                {player.repeat === 'one' ? (
+                  <span className="absolute -top-0.5 -right-0.5 flex h-3.5 w-3.5 items-center justify-center rounded-full bg-emerald-500 text-[9px] font-bold text-black">
+                    1
+                  </span>
+                ) : null}
+                {player.isPlaying ? (
+                  <span className="absolute -left-0.5 -top-0.5">
+                    <EqBars />
+                  </span>
+                ) : null}
+              </button>
+            </div>
+
+            {/* Volume */}
+            <div className="mx-auto hidden w-full max-w-xs items-center gap-2.5 sm:flex">
+              <button
+                type="button"
+                onClick={toggleMute}
+                aria-label={player.muted ? 'Unmute' : 'Mute'}
+                className="icon-btn icon-btn-sm"
+              >
+                <VolumeIcon size={18} />
+              </button>
+              <input
+                type="range"
+                className="range range-sm"
+                min={0}
+                max={1}
+                step={0.01}
+                value={player.muted ? 0 : player.volume}
+                onChange={(event) => setVolume(Number(event.target.value))}
+                aria-label="Volume"
+                style={{ '--p': `${volumePct}%` } as CSSProperties}
+              />
+              <span className="tabular-nums w-8 text-right text-[11px] text-[var(--text-muted)]">
+                {volumePct}%
+              </span>
+            </div>
+          </div>
+
+          {/* ===== Right: synced lyrics / music video ===== */}
+          <div className="mx-auto flex w-full max-w-xl flex-col gap-3 md:mx-0 md:min-h-0 md:max-h-[72vh] md:max-w-none md:overflow-hidden md:px-1">
+            <div className="flex flex-shrink-0 justify-center">
+              <div className="inline-flex items-center rounded-2xl border border-white/10 bg-black/35 p-1 backdrop-blur-xl">
+                <button
+                  type="button"
+                  onClick={() => switchMode('lyrics')}
+                  aria-pressed={mode === 'lyrics'}
+                  className={cx(
+                    'inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-bold transition-colors sm:px-4',
+                    mode === 'lyrics'
+                      ? 'bg-[var(--accent)] text-[var(--accent-contrast)]'
+                      : 'text-[var(--text-muted)] hover:text-[var(--text)]',
+                  )}
+                >
+                  <Mic2 size={14} /> Lyrics
+                </button>
+                <span className="px-1 text-[10px] font-bold text-[var(--text-faint)]">|</span>
+                <button
+                  type="button"
+                  onClick={() => switchMode('video')}
+                  aria-pressed={mode === 'video'}
+                  className={cx(
+                    'inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-bold transition-colors sm:px-4',
+                    mode === 'video'
+                      ? 'bg-[var(--accent)] text-[var(--accent-contrast)]'
+                      : 'text-[var(--text-muted)] hover:text-[var(--text)]',
+                  )}
+                >
+                  <MonitorPlay size={14} /> Music Video
+                </button>
+              </div>
+            </div>
+
+            {mode === 'lyrics' ? (
+              <div className="flex min-h-0 flex-col gap-2 md:flex-1 md:overflow-hidden">
+                <div className="flex flex-shrink-0 flex-wrap items-center justify-center gap-2 px-1">
+                  <LyricsSourceNote lyrics={status === 'ready' ? lyrics : null} />
+                  {status === 'loading' ? (
+                    <span className="inline-flex items-center gap-1.5 text-[11px] text-[var(--text-muted)]">
+                      <Loader2 size={12} className="animate-spin text-[var(--accent)]" /> Searching LRCLIB...
+                    </span>
+                  ) : null}
+                  <button type="button" className="btn btn-xs" onClick={openManualSearch}>
+                    <Search size={11} /> Search Lyrics
+                  </button>
+                  <button type="button" className="btn btn-xs" onClick={openCustomLyrics}>
+                    <Pencil size={11} /> Custom Lyrics
+                  </button>
                 </div>
+                <div
+                  className="min-h-0 md:flex-1 md:overflow-hidden"
+                  style={
+                    status === 'ready' && lyrics?.type === 'lrc'
+                      ? {
+                          WebkitMaskImage:
+                            'linear-gradient(to bottom, transparent 0%, black 12%, black 88%, transparent 100%)',
+                          maskImage: 'linear-gradient(to bottom, transparent 0%, black 12%, black 88%, transparent 100%)',
+                        }
+                      : undefined
+                  }
+                >
+                  {status === 'loading' ? (
+                    <div className="flex min-h-[180px] flex-col items-center justify-center gap-3 text-[var(--text-muted)]">
+                      <Loader2 size={26} className="animate-spin text-[var(--accent)]" />
+                      <p className="text-sm">Looking up lyrics for {track.title}...</p>
+                    </div>
+                  ) : (
+                    <LyricsView
+                      lyrics={status === 'ready' ? lyrics : null}
+                      currentTime={player.currentTime}
+                      onSeek={lyrics?.type === 'lrc' ? seekTo : undefined}
+                      size="full"
+                    />
+                  )}
+                </div>
+              </div>
+            ) : (
+              <div className="flex w-full flex-col items-center gap-2">
+                <span className="chip chip-static">Audio paused while video plays</span>
                 <div className="relative aspect-video w-full overflow-hidden rounded-2xl border border-white/10 bg-black shadow-2xl">
                   {videoLoading ? (
                     <div className="flex h-full flex-col items-center justify-center gap-2 text-xs text-[var(--text-muted)]">
@@ -1075,162 +1126,13 @@ export function FullScreenPlayer() {
                     </div>
                   )}
                 </div>
-                <p className="mt-2 truncate text-center text-[11px] text-[var(--text-faint)]">
+                <p className="w-full truncate text-center text-[11px] text-[var(--text-faint)]">
                   Search: &ldquo;{videoQuery}&rdquo;
                 </p>
               </div>
-            </div>
-          )}
-
-          {/* ===== Persistent transport controls ===== */}
-          <div className="relative z-10 flex-shrink-0 border-t border-white/10 bg-black/35 px-4 pt-3 backdrop-blur-xl sm:px-6">
-            <div className="mx-auto w-full max-w-xl">
-              <input
-                type="range"
-                className="range"
-                min={0}
-                max={Math.max(1, duration)}
-                step={0.1}
-                value={Math.min(scrubTime, Math.max(1, duration))}
-                disabled={duration <= 0}
-                onChange={(event) => {
-                  const value = Number(event.target.value);
-                  if (videoActive && videoRef.current) {
-                    videoRef.current.currentTime = value;
-                  } else {
-                    seekTo(value);
-                  }
-                }}
-                aria-label="Seek"
-                style={{ '--p': `${effectiveProgress}%` } as CSSProperties}
-              />
-              <div className="tabular-nums mt-1 flex items-center justify-between text-[11px] font-medium text-[var(--text-muted)]">
-                <span>{formatTime(scrubTime)}</span>
-                <span>{duration > 0 ? formatTime(duration) : '--:--'}</span>
-              </div>
-
-              <div className="mt-1 flex items-center justify-center gap-3 sm:gap-5">
-                <IconButton
-                  label={player.shuffle ? 'Shuffle on' : 'Shuffle off'}
-                  active={player.shuffle}
-                  onClick={toggleShuffle}
-                >
-                  <Shuffle size={19} />
-                </IconButton>
-                <IconButton label="Previous track" onClick={previous}>
-                  <SkipBack size={24} fill="currentColor" />
-                </IconButton>
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (videoActive) toggleVideoPlay();
-                    else togglePlay();
-                  }}
-                  aria-label={
-                    videoActive ? (videoPlaying ? 'Pause video' : 'Play video') : player.isPlaying ? 'Pause' : 'Play'
-                  }
-                  className="flex h-14 w-14 flex-shrink-0 items-center justify-center rounded-full bg-[var(--accent)] text-[var(--accent-contrast)] shadow-2xl transition-transform duration-150 hover:scale-105 active:scale-95 sm:h-16 sm:w-16"
-                >
-                  {videoActive ? (
-                    videoPlaying ? (
-                      <Pause size={26} fill="currentColor" />
-                    ) : (
-                      <Play size={26} fill="currentColor" className="translate-x-[2px]" />
-                    )
-                  ) : player.isPlaying ? (
-                    <Pause size={26} fill="currentColor" />
-                  ) : (
-                    <Play size={26} fill="currentColor" className="translate-x-[2px]" />
-                  )}
-                </button>
-                <IconButton label="Next track" onClick={() => next(false)}>
-                  <SkipForward size={24} fill="currentColor" />
-                </IconButton>
-                <IconButton
-                  label={`Repeat: ${player.repeat}`}
-                  active={player.repeat !== 'off'}
-                  onClick={cycleRepeat}
-                  className="relative"
-                >
-                  <RepeatIcon size={19} />
-                  {player.isPlaying ? (
-                    <span className="absolute -right-0.5 -top-0.5">
-                      <EqBars />
-                    </span>
-                  ) : null}
-                </IconButton>
-              </div>
-
-              {/* Studio tools: A-B loop, Studio Polish, Share Card — one compact row */}
-              <div className="mt-2 flex items-center justify-center gap-2 text-xs">
-                <button
-                  type="button"
-                  onClick={cycleABLoop}
-                  className={cx('chip active:scale-95', abStart != null && 'active')}
-                  title="Loop a section: tap to set A, tap again to set B, tap to clear"
-                  aria-pressed={abActive}
-                >
-                  <Repeat2 size={13} /> {abLabel}
-                </button>
-                {abActive ? (
-                  <button
-                    type="button"
-                    className="chip active:scale-95"
-                    onClick={() => setABLoop(null, null)}
-                    title="Clear A-B loop"
-                  >
-                    <X size={12} /> Clear
-                  </button>
-                ) : null}
-                <button
-                  type="button"
-                  onClick={() => setStudioPolish(!player.studioPolish)}
-                  aria-pressed={player.studioPolish}
-                  className={cx('chip active:scale-95', player.studioPolish && 'active')}
-                  title="Studio Polish: gentle glue compression and warm low-end shelf"
-                >
-                  <Waves size={13} /> Studio Polish {player.studioPolish ? 'On' : 'Off'}
-                </button>
-                <button
-                  type="button"
-                  className="chip active:scale-95"
-                  onClick={() => {
-                    setShareError(null);
-                    setModal('share');
-                  }}
-                  title="Create a 9:16 story Share Card"
-                >
-                  <Camera size={13} /> Share Card
-                </button>
-              </div>
-
-              <div className="mx-auto mt-2 hidden w-full max-w-xs items-center gap-2.5 sm:flex">
-                <button
-                  type="button"
-                  onClick={toggleMute}
-                  aria-label={player.muted ? 'Unmute' : 'Mute'}
-                  className="icon-btn icon-btn-sm"
-                >
-                  <VolumeIcon size={18} />
-                </button>
-                <input
-                  type="range"
-                  className="range range-sm"
-                  min={0}
-                  max={1}
-                  step={0.01}
-                  value={player.muted ? 0 : player.volume}
-                  onChange={(event) => setVolume(Number(event.target.value))}
-                  aria-label="Volume"
-                  style={{ '--p': `${volumePct}%` } as CSSProperties}
-                />
-                <span className="tabular-nums w-8 text-right text-[11px] text-[var(--text-muted)]">
-                  {volumePct}%
-                </span>
-              </div>
-            </div>
+            )}
           </div>
-        </>
+        </div>
       )}
 
       {/* ===== Manual LRCLIB search modal ===== */}
