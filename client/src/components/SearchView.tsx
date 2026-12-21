@@ -417,7 +417,7 @@ export function SearchView() {
                 onClick={() => switchTab(item.id)}
                 aria-pressed={tab === item.id}
                 className={cx(
-                  'inline-flex items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-bold transition-colors active:scale-95',
+                  'inline-flex items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-bold transition-colors',
                   tab === item.id
                     ? 'bg-[var(--accent)] text-[var(--accent-contrast)]'
                     : 'text-[var(--text-muted)] hover:text-[var(--text)]',

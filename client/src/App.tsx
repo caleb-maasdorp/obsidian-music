@@ -60,10 +60,13 @@ export function App() {
   }, [fullScreenOpen]);
 
   return (
-    <div className={cx('app-shell', sidebarCollapsed && 'sb-collapsed')}>
+    <div className={cx(
+      'app-shell lg:grid lg:grid-cols-[200px_1fr_auto] lg:gap-4',
+      sidebarCollapsed && 'sb-collapsed',
+    )}>
       <Sidebar />
 
-      <div className="app-main">
+      <div className="lg:col-span-1 lg:pl-4">
         <TopBar online={online} />
         <main className="app-content mx-auto w-full max-w-[1440px] px-4 pt-4 sm:px-6 lg:px-8">
           <div
@@ -79,10 +82,10 @@ export function App() {
         </main>
       </div>
 
-      <PlayerBar />
       <RightPanel />
-      <MobileDock />
 
+      <PlayerBar />
+      <MobileDock />
       <FullScreenPlayer />
       <Equalizer />
       <Toast />

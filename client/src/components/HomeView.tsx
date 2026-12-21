@@ -439,7 +439,7 @@ export function HomeView() {
                   aria-label={`Play ${track.title}`}
                   title={`Play ${track.title}`}
                   className={cx(
-                    'absolute bottom-2 right-2 flex h-10 w-10 items-center justify-center rounded-full bg-[var(--accent)] text-[var(--accent-contrast)] shadow-xl transition-all duration-200 active:scale-90',
+                    'absolute bottom-2 right-2 flex h-10 w-10 items-center justify-center rounded-full bg-[var(--accent)] text-[var(--accent-contrast)] shadow-xl',
                     isCurrent
                       ? 'opacity-100'
                       : 'translate-y-1 opacity-0 group-hover:translate-y-0 group-hover:opacity-100',
@@ -496,7 +496,7 @@ export function HomeView() {
             <button
               type="button"
               onClick={() => handleToggleFollow(artist.name)}
-              className={cx('chip mt-1.5 active:scale-95', following && 'active')}
+              className={cx('chip mt-1.5', following && 'active')}
             >
               {following ? <Check size={11} /> : <Plus size={11} />}
               {following ? 'Following' : 'Follow'}

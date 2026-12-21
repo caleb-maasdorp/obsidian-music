@@ -58,7 +58,7 @@ export function PlayerBar() {
               type="button"
               onClick={() => setShowFullScreen(true)}
               aria-label="Open full-screen player"
-              className="relative h-14 w-14 flex-shrink-0 overflow-hidden rounded-xl border border-[var(--border)] shadow-lg transition-all duration-200 hover:-translate-y-0.5 hover:border-[var(--border-strong)] hover:shadow-xl active:scale-95"
+              className="relative h-14 w-14 flex-shrink-0 overflow-hidden rounded-xl border border-[var(--border)] shadow-lg hover:bg-white/[0.06] transition-colors duration-150 hover:-translate-y-0.5 hover:border-[var(--border-strong)] hover:shadow-xl"
               title="Open full-screen player"
             >
               <Cover src={track.coverArt} alt={track.album || track.title} className="h-14 w-14" />
@@ -117,7 +117,7 @@ export function PlayerBar() {
             disabled={disabled}
             aria-label={player.isPlaying ? 'Pause' : 'Play'}
             title={player.isPlaying ? 'Pause' : 'Play'}
-            className="mx-1 flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-full bg-[var(--accent)] text-[var(--accent-contrast)] shadow-lg transition-transform duration-150 hover:scale-105 active:scale-[0.97] disabled:opacity-40 disabled:hover:scale-100"
+            className="mx-1 flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-full bg-[var(--accent)] text-[var(--accent-contrast)] shadow-lg transition-transform duration-150 hover:bg-white/[0.06] disabled:opacity-40"
           >
             {player.isPlaying ? (
               <Pause size={19} fill="currentColor" />

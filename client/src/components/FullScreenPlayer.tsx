@@ -924,7 +924,7 @@ export function FullScreenPlayer() {
   const menuItemClass =
     'flex w-full items-center gap-2.5 rounded-xl px-3 py-2.5 text-left text-xs font-semibold text-[var(--text)] transition-colors hover:bg-white/10 disabled:opacity-40 disabled:cursor-not-allowed';
   const mobileSheetItemClass =
-    'flex w-full items-center gap-3 rounded-2xl px-3 py-3 text-left text-[13px] font-semibold text-white/90 transition-colors hover:bg-white/10 active:scale-[0.97] disabled:cursor-not-allowed disabled:opacity-40';
+    'flex w-full items-center gap-3 rounded-2xl px-3 py-3 text-left text-[13px] font-semibold text-white/90 transition-colors hover:bg-white/10 disabled:opacity-40 disabled:cursor-not-allowed';
   const mobileSheetIconClass =
     'flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-xl bg-white/10 text-white/85';
 
@@ -1059,7 +1059,7 @@ export function FullScreenPlayer() {
               type="button"
               onClick={() => setShowFullScreen(false)}
               aria-label="Minimize player"
-              className="flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-full border border-white/10 bg-black/25 text-white backdrop-blur-2xl transition-transform duration-200 active:scale-[0.97]"
+              className="flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-full border border-white/10 bg-black/25 text-white backdrop-blur-2xl transition-transform duration-150 hover:bg-white/[0.06]"
             >
               <ChevronDown size={24} />
             </button>
@@ -1072,7 +1072,7 @@ export function FullScreenPlayer() {
               aria-label="More options"
               aria-haspopup="dialog"
               aria-expanded={mobileSheet}
-              className="flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-full border border-white/10 bg-black/25 text-white backdrop-blur-2xl transition-transform duration-200 active:scale-[0.97]"
+              className="flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-full border border-white/10 bg-black/25 text-white backdrop-blur-2xl transition-transform duration-150 hover:bg-white/[0.06]"
             >
               <MoreHorizontal size={22} />
             </button>
@@ -1128,7 +1128,7 @@ export function FullScreenPlayer() {
                 onClick={() => toggleLike(track.id)}
                 aria-label={liked ? 'Remove from Liked' : 'Add to Liked'}
                 aria-pressed={liked}
-                className="flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-full bg-emerald-500 text-black shadow-lg transition-transform duration-200 active:scale-[0.97]"
+                className="flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-full bg-emerald-500 text-black shadow-lg transition-transform duration-150 hover:bg-white/[0.06]"
               >
                 {liked ? <Check size={18} strokeWidth={3} /> : <Heart size={17} fill="currentColor" />}
               </button>
@@ -1171,7 +1171,7 @@ export function FullScreenPlayer() {
                 aria-label={player.shuffle ? 'Shuffle on' : 'Shuffle off'}
                 aria-pressed={player.shuffle}
                 className={cx(
-                  'flex h-10 w-10 items-center justify-center rounded-full transition-transform duration-200 active:scale-[0.97]',
+                  'flex h-10 w-10 items-center justify-center rounded-full transition-transform duration-150 hover:bg-white/[0.06]',
                   player.shuffle ? 'text-emerald-400' : 'text-white/70',
                 )}
               >
@@ -1181,7 +1181,7 @@ export function FullScreenPlayer() {
                 type="button"
                 onClick={previous}
                 aria-label="Previous track"
-                className="flex h-11 w-11 items-center justify-center rounded-full text-white transition-transform duration-200 active:scale-[0.97]"
+                className="flex h-11 w-11 items-center justify-center rounded-full text-white transition-transform duration-150 hover:bg-white/[0.06]"
               >
                 <SkipBack size={27} fill="currentColor" />
               </button>
@@ -1194,7 +1194,7 @@ export function FullScreenPlayer() {
                 aria-label={
                   videoActive ? (videoPlaying ? 'Pause video' : 'Play video') : player.isPlaying ? 'Pause' : 'Play'
                 }
-                className="flex h-16 w-16 flex-shrink-0 items-center justify-center rounded-full bg-white text-black shadow-[0_14px_38px_rgba(0,0,0,0.55)] transition-transform duration-200 active:scale-[0.97]"
+                className="flex h-16 w-16 flex-shrink-0 items-center justify-center rounded-full bg-white text-black shadow-[0_14px_38px_rgba(0,0,0,0.55)] transition-transform duration-150 hover:bg-white/[0.06]"
               >
                 {videoActive ? (
                   videoPlaying ? (
@@ -1212,7 +1212,7 @@ export function FullScreenPlayer() {
                 type="button"
                 onClick={() => next(false)}
                 aria-label="Next track"
-                className="flex h-11 w-11 items-center justify-center rounded-full text-white transition-transform duration-200 active:scale-[0.97]"
+                className="flex h-11 w-11 items-center justify-center rounded-full text-white transition-transform duration-150 hover:bg-white/[0.06]"
               >
                 <SkipForward size={27} fill="currentColor" />
               </button>
@@ -1223,7 +1223,7 @@ export function FullScreenPlayer() {
                 aria-label={`Repeat: ${player.repeat}`}
                 aria-pressed={player.repeat !== 'off'}
                 className={cx(
-                  'relative flex h-10 w-10 items-center justify-center rounded-full transition-transform duration-200 active:scale-[0.97]',
+                  'relative flex h-10 w-10 items-center justify-center rounded-full transition-transform duration-150 hover:bg-white/[0.06]',
                   player.repeat !== 'off' ? 'text-emerald-400' : 'text-white/70',
                 )}
               >
@@ -1244,7 +1244,7 @@ export function FullScreenPlayer() {
                 aria-label={mode === 'video' ? 'Switch to Canvas' : 'Switch to Music Video'}
                 aria-pressed={mode === 'video'}
                 className={cx(
-                  'flex h-9 w-9 items-center justify-center rounded-full border transition-all duration-200 active:scale-[0.97]',
+                  'flex h-9 w-9 items-center justify-center rounded-full border',
                   mode === 'video'
                     ? 'border-emerald-300/40 bg-emerald-500 text-black'
                     : 'border-white/10 bg-black/25 text-white/80 backdrop-blur-2xl',
@@ -1260,7 +1260,7 @@ export function FullScreenPlayer() {
                     setModal('share');
                   }}
                   aria-label="Share story card"
-                  className="flex h-9 w-9 items-center justify-center rounded-full border border-white/10 bg-black/25 backdrop-blur-2xl transition-transform duration-200 active:scale-[0.97]"
+                  className="flex h-9 w-9 items-center justify-center rounded-full border border-white/10 bg-black/25 backdrop-blur-2xl transition-transform duration-150 hover:bg-white/[0.06]"
                 >
                   <Share2 size={17} />
                 </button>
@@ -1269,7 +1269,7 @@ export function FullScreenPlayer() {
                   onClick={() => setQueueSheetOpen(true)}
                   aria-label="Open queue"
                   aria-haspopup="dialog"
-                  className="flex h-9 w-9 items-center justify-center rounded-full border border-white/10 bg-black/25 backdrop-blur-2xl transition-transform duration-200 active:scale-[0.97]"
+                  className="flex h-9 w-9 items-center justify-center rounded-full border border-white/10 bg-black/25 backdrop-blur-2xl transition-transform duration-150 hover:bg-white/[0.06]"
                 >
                   <ListMusic size={17} />
                 </button>
@@ -1300,7 +1300,7 @@ export function FullScreenPlayer() {
               const end = event.changedTouches[0]?.clientY ?? start;
               if (start - end > 18) setMobileLyricsOpen(true);
             }}
-            className="peek-lyrics-card flex flex-shrink-0 cursor-pointer items-center justify-between rounded-t-2xl bg-zinc-800/90 px-4 py-3 backdrop-blur-xl transition-transform duration-200 active:scale-[0.99]"
+            className="peek-lyrics-card flex flex-shrink-0 cursor-pointer items-center justify-between rounded-t-2xl bg-zinc-800/90 px-4 py-3 backdrop-blur-xl"
           >
             <span className="flex items-center gap-2 text-sm font-bold text-white">
               <Mic2 size={15} className="text-white/60" /> Lyrics
@@ -1314,7 +1314,7 @@ export function FullScreenPlayer() {
                 }}
                 disabled={quoteSource.length === 0}
                 aria-label="Share lyrics"
-                className="flex h-8 w-8 items-center justify-center rounded-full transition-transform duration-200 active:scale-[0.97] disabled:opacity-35"
+                className="flex h-8 w-8 items-center justify-center rounded-full transition-transform duration-150 hover:bg-white/[0.06] disabled:opacity-35"
               >
                 <Share2 size={16} />
               </button>
@@ -1325,7 +1325,7 @@ export function FullScreenPlayer() {
                   setMobileLyricsOpen(true);
                 }}
                 aria-label="Expand lyrics"
-                className="flex h-8 w-8 items-center justify-center rounded-full transition-transform duration-200 active:scale-[0.97]"
+                className="flex h-8 w-8 items-center justify-center rounded-full transition-transform duration-150 hover:bg-white/[0.06]"
               >
                 <Maximize2 size={16} />
               </button>
@@ -1538,7 +1538,7 @@ export function FullScreenPlayer() {
                 aria-label={
                   videoActive ? (videoPlaying ? 'Pause video' : 'Play video') : player.isPlaying ? 'Pause' : 'Play'
                 }
-                className="flex h-14 w-14 flex-shrink-0 items-center justify-center rounded-full bg-[var(--accent)] text-[var(--accent-contrast)] shadow-2xl transition-transform duration-150 hover:scale-105 active:scale-95 sm:h-16 sm:w-16"
+                className="flex h-14 w-14 flex-shrink-0 items-center justify-center rounded-full bg-[var(--accent)] text-[var(--accent-contrast)] shadow-2xl transition-transform duration-150 hover:bg-white/[0.06] disabled:cursor-not-allowed disabled:opacity-40"
               >
                 {videoActive ? (
                   videoPlaying ? (
@@ -2067,7 +2067,7 @@ export function FullScreenPlayer() {
                         type="button"
                         onClick={() => setQuoteBg(value)}
                         aria-pressed={quoteBg === value}
-                        className={cx('chip active:scale-95', quoteBg === value && 'active')}
+                        className={cx('chip', quoteBg === value && 'active')}
                       >
                         {label}
                       </button>
@@ -2086,7 +2086,7 @@ export function FullScreenPlayer() {
                         type="button"
                         onClick={() => setQuoteRatio(value)}
                         aria-pressed={quoteRatio === value}
-                        className={cx('chip active:scale-95', quoteRatio === value && 'active')}
+                        className={cx('chip', quoteRatio === value && 'active')}
                       >
                         {value}
                       </button>
@@ -2241,7 +2241,7 @@ export function FullScreenPlayer() {
                 type="button"
                 onClick={togglePlay}
                 aria-label={player.isPlaying ? 'Pause' : 'Play'}
-                className="flex h-12 w-12 flex-shrink-0 items-center justify-center rounded-full bg-[var(--accent)] text-[var(--accent-contrast)] shadow-xl transition-transform hover:scale-105 active:scale-[0.97]"
+                className="flex h-12 w-12 flex-shrink-0 items-center justify-center rounded-full bg-[var(--accent)] text-[var(--accent-contrast)] shadow-xl transition-transform duration-150 hover:bg-white/[0.06]"
               >
                 {player.isPlaying ? (
                   <Pause size={20} fill="currentColor" />
@@ -2304,7 +2304,7 @@ export function FullScreenPlayer() {
                     setKaraoke(true);
                   }}
                   aria-label="Open karaoke mode"
-                  className="flex h-9 w-9 items-center justify-center rounded-full bg-white/5 transition-transform duration-200 active:scale-[0.97]"
+                  className="flex h-9 w-9 items-center justify-center rounded-full bg-white/5 transition-transform duration-150 hover:bg-white/[0.06]"
                 >
                   <Maximize2 size={17} />
                 </button>
@@ -2316,7 +2316,7 @@ export function FullScreenPlayer() {
                   }}
                   disabled={quoteSource.length === 0}
                   aria-label="Share lyric quote"
-                  className="flex h-9 w-9 items-center justify-center rounded-full bg-white/5 transition-transform duration-200 active:scale-[0.97] disabled:opacity-35"
+                  className="flex h-9 w-9 items-center justify-center rounded-full bg-white/5 transition-transform duration-150 hover:bg-white/[0.06] disabled:opacity-35"
                 >
                   <Share2 size={17} />
                 </button>
@@ -2324,7 +2324,7 @@ export function FullScreenPlayer() {
                   type="button"
                   onClick={() => setMobileLyricsOpen(false)}
                   aria-label="Close lyrics"
-                  className="flex h-9 w-9 items-center justify-center rounded-full bg-white/5 transition-transform duration-200 active:scale-[0.97]"
+                  className="flex h-9 w-9 items-center justify-center rounded-full bg-white/5 transition-transform duration-150 hover:bg-white/[0.06]"
                 >
                   <ChevronDown size={20} />
                 </button>
@@ -2384,7 +2384,7 @@ export function FullScreenPlayer() {
                 type="button"
                 onClick={() => setMobileSheet(false)}
                 aria-label="Close actions"
-                className="flex h-8 w-8 items-center justify-center rounded-full bg-white/10 text-white/80 transition-transform duration-200 active:scale-[0.97]"
+                className="flex h-8 w-8 items-center justify-center rounded-full bg-white/10 text-white/80 transition-transform duration-150 hover:bg-white/[0.06]"
               >
                 <X size={16} />
               </button>
@@ -2537,7 +2537,7 @@ export function FullScreenPlayer() {
                 type="button"
                 onClick={() => setQueueSheetOpen(false)}
                 aria-label="Close queue"
-                className="flex h-8 w-8 items-center justify-center rounded-full bg-white/10 text-white/80 transition-transform duration-200 active:scale-[0.97]"
+                className="flex h-8 w-8 items-center justify-center rounded-full bg-white/10 text-white/80 transition-transform duration-150 hover:bg-white/[0.06]"
               >
                 <X size={16} />
               </button>
@@ -2561,7 +2561,7 @@ export function FullScreenPlayer() {
                         }}
                         aria-current={active ? 'true' : undefined}
                         className={cx(
-                          'flex w-full items-center gap-3 rounded-2xl px-2.5 py-2 text-left transition-colors active:scale-[0.98]',
+                          'flex w-full items-center gap-3 rounded-2xl px-2.5 py-2 text-left transition-colors',
                           active ? 'bg-white/10' : 'hover:bg-white/5',
                         )}
                       >

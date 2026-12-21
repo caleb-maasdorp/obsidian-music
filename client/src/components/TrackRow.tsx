@@ -53,6 +53,8 @@ export function TrackRow({
   const toggleLike = useStore((state) => state.toggleLike);
   const updatePlaylist = useStore((state) => state.updatePlaylist);
   const notify = useStore((state) => state.notify);
+  const openArtistPage = useStore((state) => state.openArtistPage);
+  const openAlbumPage = useStore((state) => state.openAlbumPage);
 
   const { busyId: downloadBusyId, download } = useDownloadTrack();
   const { busyId: cacheBusyId, cache } = useOfflineCacheTrack();
@@ -159,31 +161,39 @@ export function TrackRow({
         ) : null}
       </button>
 
-      <button
-        type="button"
-        onClick={() => playTrack(track, context)}
-        className="relative min-w-0 flex-1 pr-2 text-left"
-      >
-        <span
-          className={cx(
-            'block truncate text-[13.5px] font-semibold leading-snug',
-            isCurrent ? 'text-[var(--accent)]' : 'text-[var(--text)]',
-          )}
+      <div className="min-w-0 flex-1 pl-2">
+        <button
+          type="button"
+          onClick={() => playTrack(track, context)}
+          aria-label={playingThis ? `Pause ${track.title}` : `Play ${track.title}`}
+          className="hover:underline cursor-pointer transition-colors duration-150"
         >
-          {track.title}
-        </span>
-        <span className="mt-0.5 flex items-center gap-1.5 text-xs text-[var(--text-muted)]">
-          <span className="truncate">{track.artist}</span>
-          {showAlbum ? (
-            <>
-              <span aria-hidden="true" className="text-[var(--text-faint)]">
-                &middot;
-              </span>
-              <span className="hidden truncate sm:inline">{track.album}</span>
-            </>
-          ) : null}
-        </span>
-      </button>
+          <span className="block truncate text-[13.5px] font-semibold leading-snug">
+            {track.title}
+          </span>
+        </button>
+        <button
+          type="button"
+          onClick={() => openArtistPage({ name: track.artist })}
+          aria-label={`Open artist page for ${track.artist}`}
+          className="hover:underline cursor-pointer transition-colors duration-150 mt-1"
+        >
+          <span className="block truncate text-[13.5px] font-semibold leading-snug">
+            {track.artist}
+          </span>
+        </button>
+        {showAlbum ? (
+          <button
+            type="button"
+            onClick={() => openAlbumPage({ title: track.album, artist: track.artist })}
+            aria-label={`Open album page for ${track.album}`}
+            className="hover:underline cursor-pointer transition-colors duration-150 mt-0.5 text-xs text-[var(--text-muted)]"
+          >
+            <span>&middot;</span>
+            <span className="truncate sm:inline">{track.album}</span>
+          </button>
+        ) : null}
+      </div>
 
       <div className="hidden flex-shrink-0 items-center gap-2 lg:flex">
         {offline ? (

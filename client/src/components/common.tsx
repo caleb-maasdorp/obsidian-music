@@ -48,7 +48,7 @@ export function IconButton({ label, active, small, children, className, ...rest 
       aria-label={label}
       aria-pressed={active}
       className={cx(
-        'icon-btn active:scale-[0.97]',
+        'icon-btn hover:bg-white/[0.06] transition-colors duration-150',
         small && 'icon-btn-sm',
         active && 'active',
         className,
