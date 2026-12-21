@@ -16,7 +16,6 @@ import { TopBar } from './components/TopBar';
 import { useAppHeight, useOnlineStatus } from './hooks';
 import { useStore } from './store';
 import type { ViewId } from './types';
-import { cx } from './utils/format';
 
 function ActiveView({ view }: { view: ViewId }) {
   switch (view) {
@@ -38,7 +37,6 @@ export function App() {
   const activeView = useStore((state) => state.activeView);
   const profilePage = useStore((state) => state.profilePage);
   const theme = useStore((state) => state.theme);
-  const sidebarCollapsed = useStore((state) => state.sidebarCollapsed);
   const fullScreenOpen = useStore((state) => state.player.showFullScreen);
 
   const online = useOnlineStatus();
@@ -60,27 +58,22 @@ export function App() {
   }, [fullScreenOpen]);
 
   return (
-    <div className={cx(
-      'app-shell lg:grid lg:grid-cols-[200px_1fr_auto] lg:gap-4',
-      sidebarCollapsed && 'sb-collapsed',
-    )}>
+    <div className="flex flex-1 w-full min-w-0 h-full overflow-hidden">
       <Sidebar />
 
-      <div className="lg:col-span-1 lg:pl-4">
+      <main className="flex-1 min-w-0 w-full h-full overflow-y-auto">
         <TopBar online={online} />
-        <main className="app-content mx-auto w-full max-w-[1440px] px-4 pt-4 sm:px-6 lg:px-8">
-          <div
-            key={
-              profilePage
-                ? `profile-${profilePage.type}-${profilePage.id ?? (profilePage.type === 'artist' ? profilePage.name : profilePage.title)}`
-                : `view-${activeView}`
-            }
-            className="animate-page-enter"
-          >
-            {profilePage ? <ProfilePage page={profilePage} /> : <ActiveView view={activeView} />}
-          </div>
-        </main>
-      </div>
+        <div
+          key={
+            profilePage
+              ? `profile-${profilePage.type}-${profilePage.id ?? (profilePage.type === 'artist' ? profilePage.name : profilePage.title)}`
+              : `view-${activeView}`
+          }
+          className="animate-page-enter w-full"
+        >
+          {profilePage ? <ProfilePage page={profilePage} /> : <ActiveView view={activeView} />}
+        </div>
+      </main>
 
       <RightPanel />
 
