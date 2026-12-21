@@ -159,7 +159,6 @@ export function FullScreenPlayer() {
   const player = useStore((state) => state.player);
   const likedIds = useStore((state) => state.likedIds);
   const setShowFullScreen = useStore((state) => state.setShowFullScreen);
-  const setShowEqualizer = useStore((state) => state.setShowEqualizer);
   const togglePlay = useStore((state) => state.togglePlay);
   const setPlaying = useStore((state) => state.setPlaying);
   const next = useStore((state) => state.next);
@@ -516,11 +515,7 @@ export function FullScreenPlayer() {
     }
   };
   const abLabel =
-    abStart == null
-      ? 'Set A-B Loop'
-      : abEnd == null
-        ? `Set B (A ${formatTime(abStart)})`
-        : `Loop ${formatTime(abStart)}-${formatTime(abEnd)}`;
+    abStart == null ? 'A-B Loop' : abEnd == null ? 'Set B' : `${formatTime(abStart)}-${formatTime(abEnd)}`;
 
   // ===== Share Card save =====
   const saveShareCard = () => {
@@ -672,18 +667,11 @@ export function FullScreenPlayer() {
           </p>
         </div>
         <IconButton
-          label="8SPINE spinning glass vinyl"
+          label="8SPINE Vinyl"
           active={vinyl}
           onClick={() => setVinyl((current) => !current)}
         >
           <Disc3 size={18} />
-        </IconButton>
-        <IconButton
-          label="Equalizer"
-          active={player.showEqualizer}
-          onClick={() => setShowEqualizer(!player.showEqualizer)}
-        >
-          <Disc3 size={20} />
         </IconButton>
       </header>
 
@@ -703,7 +691,7 @@ export function FullScreenPlayer() {
       ) : (
         <div className="scroll-area relative z-10 flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-4 py-3 md:mx-auto md:grid md:max-w-6xl md:grid-cols-2 md:items-center md:gap-12 md:px-8 md:py-6">
           {/* ===== Left: artwork, title, secondary actions, transport ===== */}
-          <div className="mx-auto flex w-full max-w-[420px] flex-col items-center gap-4 md:mx-0 md:max-w-none">
+          <div className="mx-auto flex w-full max-w-[420px] flex-col items-center gap-2.5 md:mx-0 md:max-w-none">
             <div className="fs-art-float relative w-full">
               <div
                 className="absolute -inset-5 rounded-[40px] blur-3xl transition-opacity duration-700"
@@ -716,7 +704,7 @@ export function FullScreenPlayer() {
               {vinyl ? (
                 <div
                   className={cx(
-                    'vinyl-shell fs-art-scale relative mx-auto aspect-square w-full max-w-[380px] rounded-2xl shadow-2xl',
+                    'vinyl-shell fs-art-scale relative mx-auto w-full max-w-[240px] lg:max-w-[290px] max-h-[34vh] aspect-square rounded-2xl shadow-2xl',
                     player.isPlaying && 'fs-art-playing',
                   )}
                   style={{ boxShadow: `0 34px 90px -24px ${colorA}, 0 0 0 1px rgba(255,255,255,0.12) inset` }}
@@ -748,7 +736,7 @@ export function FullScreenPlayer() {
               ) : (
                 <div
                   className={cx(
-                    'fs-art-scale relative mx-auto aspect-square w-full max-w-[380px] overflow-hidden rounded-2xl border border-white/15 bg-black/30 shadow-2xl',
+                    'fs-art-scale relative mx-auto w-full max-w-[240px] lg:max-w-[290px] max-h-[34vh] aspect-square overflow-hidden rounded-2xl border border-white/15 bg-black/30 shadow-2xl',
                     player.isPlaying && 'fs-art-playing',
                   )}
                   style={{ boxShadow: `0 30px 80px -18px ${colorA}, 0 0 0 1px rgba(255,255,255,0.06) inset` }}
@@ -773,87 +761,79 @@ export function FullScreenPlayer() {
               </p>
             </div>
 
-            {/* Consolidated secondary actions */}
-            <div className="flex flex-wrap items-center justify-center gap-3">
-              <button
-                type="button"
-                onClick={() => toggleLike(track.id)}
-                aria-pressed={liked}
-                className={cx('chip active:scale-95', liked && 'active')}
-                title={liked ? 'Remove from Liked' : 'Add to Liked'}
-              >
-                <Heart size={13} fill={liked ? 'currentColor' : 'none'} />
-                {liked ? 'Liked' : 'Like'}
-              </button>
-              {!offline ? (
+            {/* Consolidated secondary actions: one compact no-wrap row */}
+            <div className="overflow-x-auto">
+              <div className="mx-auto flex w-max items-center justify-center gap-1.5 flex-nowrap text-xs">
+                <button
+                  type="button"
+                  onClick={() => toggleLike(track.id)}
+                  aria-pressed={liked}
+                  className={cx('chip active:scale-95', liked && 'active')}
+                  title={liked ? 'Remove from Liked' : 'Add to Liked'}
+                >
+                  <Heart size={13} fill={liked ? 'currentColor' : 'none'} />
+                  {liked ? 'Liked' : 'Like'}
+                </button>
+                {!offline ? (
+                  <button
+                    type="button"
+                    className="chip active:scale-95"
+                    disabled={caching}
+                    onClick={() => void cache(track)}
+                    title="Save for offline playback"
+                  >
+                    {caching ? (
+                      <Loader2 size={13} className="animate-spin" />
+                    ) : (
+                      <CloudDownload size={13} />
+                    )}
+                    Offline
+                  </button>
+                ) : (
+                  <span className="chip chip-static">
+                    <CloudDownload size={13} /> Saved
+                  </span>
+                )}
                 <button
                   type="button"
                   className="chip active:scale-95"
-                  disabled={caching}
-                  onClick={() => void cache(track)}
-                  title="Save for offline playback"
+                  disabled={downloading}
+                  onClick={() => void download(track)}
+                  title="Download tagged audio file"
                 >
-                  {caching ? (
-                    <Loader2 size={13} className="animate-spin" />
-                  ) : (
-                    <CloudDownload size={13} />
-                  )}
-                  Offline
+                  {downloading ? <Loader2 size={13} className="animate-spin" /> : <Download size={13} />}
+                  Download
                 </button>
-              ) : (
-                <span className="chip chip-static">
-                  <CloudDownload size={13} /> Saved offline
-                </span>
-              )}
-              <button
-                type="button"
-                className="chip active:scale-95"
-                disabled={downloading}
-                onClick={() => void download(track)}
-                title="Download tagged audio file"
-              >
-                {downloading ? <Loader2 size={13} className="animate-spin" /> : <Download size={13} />}
-                Download
-              </button>
-              <button
-                type="button"
-                onClick={cycleABLoop}
-                className={cx('chip active:scale-95', abStart != null && 'active')}
-                title="Loop a section: tap to set A, tap again to set B, tap to clear"
-                aria-pressed={abActive}
-              >
-                <Repeat2 size={13} /> {abLabel}
-              </button>
-              {abActive ? (
+                <button
+                  type="button"
+                  onClick={cycleABLoop}
+                  className={cx('chip active:scale-95', abStart != null && 'active')}
+                  title={abActive ? 'Tap to clear the A-B loop' : 'Loop a section: tap to set A, tap again to set B'}
+                  aria-pressed={abActive}
+                >
+                  <Repeat2 size={13} /> {abLabel}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setStudioPolish(!player.studioPolish)}
+                  aria-pressed={player.studioPolish}
+                  className={cx('chip active:scale-95', player.studioPolish && 'active')}
+                  title="Studio Polish: gentle glue compression and warm low-end shelf"
+                >
+                  <Waves size={13} /> Polish
+                </button>
                 <button
                   type="button"
                   className="chip active:scale-95"
-                  onClick={() => setABLoop(null, null)}
-                  title="Clear A-B loop"
+                  onClick={() => {
+                    setShareError(null);
+                    setModal('share');
+                  }}
+                  title="Create a 9:16 story Share Card"
                 >
-                  <X size={12} /> Clear
+                  <Camera size={13} /> Share
                 </button>
-              ) : null}
-              <button
-                type="button"
-                onClick={() => setStudioPolish(!player.studioPolish)}
-                aria-pressed={player.studioPolish}
-                className={cx('chip active:scale-95', player.studioPolish && 'active')}
-                title="Studio Polish: gentle glue compression and warm low-end shelf"
-              >
-                <Waves size={13} /> Studio Polish {player.studioPolish ? 'On' : 'Off'}
-              </button>
-              <button
-                type="button"
-                className="chip active:scale-95"
-                onClick={() => {
-                  setShareError(null);
-                  setModal('share');
-                }}
-                title="Create a 9:16 story Share Card"
-              >
-                <Camera size={13} /> Share Card
-              </button>
+              </div>
             </div>
 
             {/* Scrubber */}
@@ -929,9 +909,9 @@ export function FullScreenPlayer() {
                 aria-pressed={player.repeat !== 'off'}
                 className="relative cursor-pointer rounded-xl p-2 transition-colors hover:bg-white/5"
               >
-                <Repeat size={19} className={player.repeat !== 'off' ? 'text-emerald-400' : undefined} />
+                <Repeat className={cx('w-5 h-5', player.repeat !== 'off' && 'text-emerald-400')} />
                 {player.repeat === 'one' ? (
-                  <span className="absolute -top-0.5 -right-0.5 flex h-3.5 w-3.5 items-center justify-center rounded-full bg-emerald-500 text-[9px] font-bold text-black">
+                  <span className="absolute -top-1 -right-1 flex h-3.5 w-3.5 items-center justify-center rounded-full bg-emerald-500 text-[9px] font-bold text-black">
                     1
                   </span>
                 ) : null}
