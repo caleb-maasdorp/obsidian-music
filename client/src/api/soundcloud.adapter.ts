@@ -58,12 +58,15 @@ export function normalizeSoundCloudTrack(payload: SoundCloudTrackPayload, fallba
   });
 }
 
-export async function searchSoundCloud(query: string, page = 1, limit = 24): Promise<SearchResults> {
+export async function searchSoundCloud(query: string, page = 1, limit = 24, hints?: { dismissedIds?: string[]; dismissedArtists?: string[]; followedArtists?: string[] }): Promise<SearchResults> {
   const params = new URLSearchParams({
     q: query,
     page: String(page),
     limit: String(limit),
   });
+  if (hints?.dismissedIds?.length) params.set('dismissed_ids', hints.dismissedIds.join(','));
+  if (hints?.dismissedArtists?.length) params.set('dismissed_artists', hints.dismissedArtists.join(','));
+  if (hints?.followedArtists?.length) params.set('followed_artists', hints.followedArtists.join(','));
   const data = await apiJson<SoundCloudSearchResponse>(`/api/soundcloud/search?${params.toString()}`, {
     timeoutMs: 30000,
   });

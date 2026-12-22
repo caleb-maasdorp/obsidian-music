@@ -153,3 +153,59 @@ export async function filterAuthenticTracks(
 
   return filtered;
 }
+
+/**
+ * Taste-weighted reranking applied to search results.
+ *
+ * - Filters out tracks whose `id` is in `dismissedIds` or whose normalized
+ *   artist is in `dismissedArtists`.
+ * - Boosts tracks whose artist exactly matches the query (case-insensitive)
+ *   so exact-artist matches rank above partial-title matches.
+ * - Boosts tracks whose artist is in `followedArtists` (user's taste).
+ *
+ * Returns the filtered + re-sorted array.
+ */
+export function rerankSearchResults(
+  tracks: TrackShape[],
+  query: string,
+  hints: { dismissedIds?: string[]; dismissedArtists?: string[]; followedArtists?: string[] },
+): TrackShape[] {
+  const dismissedIdSet = new Set(hints.dismissedIds ?? []);
+  const dismissedArtistSet = new Set(
+    (hints.dismissedArtists ?? []).map((a) => a.trim().toLowerCase()),
+  );
+  const followedSet = new Set(
+    (hints.followedArtists ?? []).map((a) => a.trim().toLowerCase()),
+  );
+
+  const normQuery = query.trim().toLowerCase();
+
+  // Filter out dismissed tracks / artists
+  const filtered = tracks.filter((track) => {
+    const trackId = (track as TrackShape & { id?: string }).id;
+    if (trackId && dismissedIdSet.has(trackId)) return false;
+    const normArtist = (track.artist || '').trim().toLowerCase();
+    if (normArtist && dismissedArtistSet.has(normArtist)) return false;
+    return true;
+  });
+
+  // Score each track
+  const scored = filtered.map((track) => {
+    let score = 0;
+    const normArtist = (track.artist || '').trim().toLowerCase();
+    // Exact artist match with query: strong boost
+    if (normArtist === normQuery) {
+      score += 100;
+    }
+    // Followed artist (taste signal): moderate boost
+    if (normArtist && followedSet.has(normArtist)) {
+      score += 50;
+    }
+    return { track, score };
+  });
+
+  // Stable sort: higher score first, preserving original order for ties
+  scored.sort((a, b) => b.score - a.score);
+
+  return scored.map((s) => s.track);
+}

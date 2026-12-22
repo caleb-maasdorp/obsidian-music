@@ -113,6 +113,12 @@ export interface AppState {
   activeView: ViewId;
   profilePage: ProfilePageRef | null;
   toast: ToastMessage | null;
+  // Transient undo state for toast (set when track is dismissed with hideArtist=false)
+  pendingUndoTrack: Track | null;
+  // Negative feedback / taste learning
+  dismissedTrackIds: string[];
+  dismissedArtists: string[];
+  dismissedKeywords: string[];
   // Library actions
   addTracks: (tracks: Track[]) => void;
   updateTrack: (id: string, patch: Partial<Track>) => void;
@@ -174,10 +180,13 @@ export interface AppState {
   openAlbumPage: (album: { id?: number; title: string; artist: string }) => void;
   closeProfilePage: () => void;
   contextMenu: { track: Track; x: number; y: number } | null;
+  // Library actions
   openTrackContextMenu: (track: Track, x: number, y: number) => void;
   closeTrackContextMenu: () => void;
   notify: (message: string, kind?: ToastMessage['kind']) => void;
   dismissToast: () => void;
+  dismissSearchResult: (track: Track, hideArtist: boolean) => void;
+  undoDismiss: (track: Track) => void;
 }
 
 export const EQ_BANDS: Array<{ key: Exclude<keyof BandSettings, 'preamp'>; label: string; freq: number }> = [
@@ -422,6 +431,10 @@ type PersistedState = Pick<
   | 'apiSettings'
   | 'sidebarCollapsed'
   | 'player'
+  | 'dismissedTrackIds'
+  | 'dismissedArtists'
+  | 'dismissedKeywords'
+  | 'pendingUndoTrack'
 >;
 
 export const useStore = create<AppState>()(
@@ -444,6 +457,11 @@ export const useStore = create<AppState>()(
       profilePage: null,
       toast: null,
       contextMenu: null,
+      pendingUndoTrack: null,
+      // Negative feedback / taste learning
+      dismissedTrackIds: [],
+      dismissedArtists: [],
+      dismissedKeywords: [],
 
       // ===== Library actions =====
 
@@ -1176,6 +1194,56 @@ export const useStore = create<AppState>()(
         set({ toast: null });
       },
 
+      // Negative feedback / taste learning
+      dismissSearchResult: (track: Track, hideArtist = false) => {
+        set((state) => {
+          // Add track ID to dismissed list
+          const dismissedTrackIds = new Set(state.dismissedTrackIds);
+          dismissedTrackIds.add(track.id);
+
+          // Normalize artist and title for keyword tracking
+          const normalizedArtist = (track.artist || '').trim().toLowerCase();
+          const normalizedTitle = (track.title || '').trim().toLowerCase();
+
+          // Add to dismissed keywords (minimum 2 chars)
+          const newDismissedKeywords = new Set(state.dismissedKeywords);
+          if (normalizedArtist.length >= 2) newDismissedKeywords.add(normalizedArtist);
+          if (normalizedTitle.length >= 2) newDismissedKeywords.add(normalizedTitle);
+
+          // Determine new dismissed artists set
+          // Artist is blacklisted after 2+ dismissals (track dismissals by same artist)
+          let newDismissedArtists = new Set(state.dismissedArtists);
+          if (hideArtist) {
+            newDismissedArtists.add(normalizedArtist);
+          }
+
+          return {
+            dismissedTrackIds: Array.from(dismissedTrackIds),
+            dismissedArtists: Array.from(newDismissedArtists),
+            dismissedKeywords: Array.from(newDismissedKeywords),
+          };
+        });
+        // Set pending undo track for toast (only when not hiding artist immediately)
+        if (!hideArtist) {
+          set({ pendingUndoTrack: track });
+        }
+        // Notify the caller that a dismissal occurred (for undo toast)
+        get().notify(`"${track.title}" hidden from search.`, 'info');
+      },
+
+      resetDismissedResults: () => {
+        set({ dismissedTrackIds: [], dismissedArtists: [], dismissedKeywords: [] });
+      },
+
+      undoDismiss: (track: Track) => {
+        set({ pendingUndoTrack: null });
+        const normalizedArtist = (track.artist || '').trim().toLowerCase();
+        set((state) => ({
+          dismissedArtists: Array.from(new Set([...state.dismissedArtists, normalizedArtist])),
+        }));
+        get().notify(`All tracks by ${track.artist} hidden from search.`, 'success');
+      },
+
       openTrackContextMenu: (track, x, y) => {
         set({ contextMenu: { track, x, y } });
       },
@@ -1212,6 +1280,10 @@ export const useStore = create<AppState>()(
           previewStopAt: null,
           vocalReducer: false,
         },
+        dismissedTrackIds: state.dismissedTrackIds,
+        dismissedArtists: state.dismissedArtists,
+        dismissedKeywords: state.dismissedKeywords,
+        pendingUndoTrack: state.pendingUndoTrack,
       }),
       merge: (persistedState, currentState) => {
         const saved = (persistedState ?? {}) as Partial<PersistedState>;

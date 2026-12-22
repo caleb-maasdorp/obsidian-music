@@ -1,6 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
-  Disc3,
   Download,
   HardDriveDownload,
   ListPlus,
@@ -8,7 +7,6 @@ import {
   Music2,
   Plus,
   Share2,
-  UserRound,
   X,
 } from 'lucide-react';
 import { useDownloadTrack, useOfflineCacheTrack } from '../hooks/useTrackActions';
@@ -26,9 +24,8 @@ export function TrackContextMenu(): ReactNode | null {
   const createPlaylist = useStore((state) => state.createPlaylist);
   const addToQueue = useStore((state) => state.addToQueue);
   const playNext = useStore((state) => state.playNext);
+  const dismissSearchResult = useStore((state) => state.dismissSearchResult);
   const addTracks = useStore((state) => state.addTracks);
-  const openArtistPage = useStore((state) => state.openArtistPage);
-  const openAlbumPage = useStore((state) => state.openAlbumPage);
   const notify = useStore((state) => state.notify);
   const { busyId: downloadBusyId, download } = useDownloadTrack();
   const { busyId: cacheBusyId, cache } = useOfflineCacheTrack();
@@ -258,22 +255,16 @@ export function TrackContextMenu(): ReactNode | null {
         <div className="my-1.5 h-px bg-white/5" />
 
         <MenuItem
-          icon={<UserRound size={15} />}
-          label="Go to artist"
+          icon={<X size={15} />}
+          label="Not interested / Hide from search"
           onClick={() => {
-            closeTrackContextMenu();
-            openArtistPage({ name: track.artist });
+            const track = contextMenu?.track;
+            if (track) {
+              dismissSearchResult(track, true); // hideArtist=true
+              closeTrackContextMenu();
+            }
           }}
         />
-        <MenuItem
-          icon={<Disc3 size={15} />}
-          label="Go to album"
-          onClick={() => {
-            closeTrackContextMenu();
-            openAlbumPage({ title: track.album || 'Single', artist: track.artist });
-          }}
-        />
-
         <div className="my-1.5 h-px bg-white/5" />
 
         <MenuItem

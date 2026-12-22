@@ -25,7 +25,7 @@ import {
   tokenize,
   type ClientTrack,
 } from './lib/common.ts';
-import { filterAuthenticTracks } from './lib/trackFilter.ts';
+import { filterAuthenticTracks, rerankSearchResults } from './lib/trackFilter.ts';
 import {
   getSoundCloudClientId,
   soundCloudApiGet,
@@ -383,8 +383,16 @@ app.get('/api/soundcloud/search', async (req: Request, res: Response) => {
 
     const filteredTracks = await filterAuthenticTracks(tracks, query, llm);
 
+    // Taste-weighted reranking: filter dismissed, boost exact-artist & followed
+    const hints = {
+      dismissedIds: queryString(req.query.dismissed_ids).split(',').filter(Boolean),
+      dismissedArtists: queryString(req.query.dismissed_artists).split(',').filter(Boolean),
+      followedArtists: queryString(req.query.followed_artists).split(',').filter(Boolean),
+    };
+    const reranked = rerankSearchResults(filteredTracks, query, hints);
+
     res.setHeader('Cache-Control', 'public, max-age=60');
-    res.json({ ...result, tracks: filteredTracks });
+    res.json({ ...result, tracks: reranked });
   } catch (error) {
     console.error('[soundcloud] search failed:', error);
     res.status(502).json({ error: errorMessage(error) || 'SoundCloud search failed' });
@@ -546,8 +554,16 @@ app.get('/api/audiomack/search', async (req: Request, res: Response) => {
 
     const filteredTracks = await filterAuthenticTracks(tracks, query, llm);
 
+    // Taste-weighted reranking: filter dismissed, boost exact-artist & followed
+    const hints = {
+      dismissedIds: queryString(req.query.dismissed_ids).split(',').filter(Boolean),
+      dismissedArtists: queryString(req.query.dismissed_artists).split(',').filter(Boolean),
+      followedArtists: queryString(req.query.followed_artists).split(',').filter(Boolean),
+    };
+    const reranked = rerankSearchResults(filteredTracks, query, hints);
+
     res.setHeader('Cache-Control', 'public, max-age=60');
-    res.json({ ...result, tracks: filteredTracks });
+    res.json({ ...result, tracks: reranked });
   } catch (error) {
     console.error('[audiomack] search failed:', error);
     res.status(502).json({ error: 'Audiomack search failed' });
@@ -656,8 +672,16 @@ app.get('/api/youtube/search', async (req: Request, res: Response) => {
 
     const filteredTracks = await filterAuthenticTracks(tracks, query, llm);
 
+    // Taste-weighted reranking: filter dismissed, boost exact-artist & followed
+    const hints = {
+      dismissedIds: queryString(req.query.dismissed_ids).split(',').filter(Boolean),
+      dismissedArtists: queryString(req.query.dismissed_artists).split(',').filter(Boolean),
+      followedArtists: queryString(req.query.followed_artists).split(',').filter(Boolean),
+    };
+    const reranked = rerankSearchResults(filteredTracks, query, hints);
+
     res.setHeader('Cache-Control', 'public, max-age=60');
-    res.json({ tracks: filteredTracks, total: tracks.length, page, limit, source: 'youtube' });
+    res.json({ tracks: reranked, total: tracks.length, page, limit, source: 'youtube' });
   } catch (error) {
     console.error('[youtube] search failed:', error);
     res.status(502).json({ error: 'YouTube search failed' });

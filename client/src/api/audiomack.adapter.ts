@@ -54,12 +54,15 @@ export interface AudiomackSearchResponse {
 }
 
 /** Search Audiomack tracks by query. */
-export async function searchAudiomack(query: string, page = 1, limit = 24): Promise<SearchResults> {
+export async function searchAudiomack(query: string, page = 1, limit = 24, hints?: { dismissedIds?: string[]; dismissedArtists?: string[]; followedArtists?: string[] }): Promise<SearchResults> {
   const params = new URLSearchParams({
     q: query,
     page: String(page),
     limit: String(limit),
   });
+  if (hints?.dismissedIds?.length) params.set('dismissed_ids', hints.dismissedIds.join(','));
+  if (hints?.dismissedArtists?.length) params.set('dismissed_artists', hints.dismissedArtists.join(','));
+  if (hints?.followedArtists?.length) params.set('followed_artists', hints.followedArtists.join(','));
   const data = await apiJson<AudiomackSearchResponse>(`/api/audiomack/search?${params.toString()}`, {
     timeoutMs: 30000,
   });
@@ -96,12 +99,15 @@ interface ServerYouTubeTrack {
 }
 
 /** Search YouTube videos (keyless, via the Obsidian API server). */
-export async function searchYouTube(query: string, page = 1, limit = 24): Promise<SearchResults> {
+export async function searchYouTube(query: string, page = 1, limit = 24, hints?: { dismissedIds?: string[]; dismissedArtists?: string[]; followedArtists?: string[] }): Promise<SearchResults> {
   const params = new URLSearchParams({
     q: query,
     page: String(page),
     limit: String(limit),
   });
+  if (hints?.dismissedIds?.length) params.set('dismissed_ids', hints.dismissedIds.join(','));
+  if (hints?.dismissedArtists?.length) params.set('dismissed_artists', hints.dismissedArtists.join(','));
+  if (hints?.followedArtists?.length) params.set('followed_artists', hints.followedArtists.join(','));
   const data = await apiJson<{ tracks?: ServerYouTubeTrack[]; total?: number }>(
     `/api/youtube/search?${params.toString()}`,
     { timeoutMs: 25000 },

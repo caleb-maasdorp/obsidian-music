@@ -5,6 +5,8 @@ import { cx } from '../utils/format';
 export function Toast() {
   const toast = useStore((state) => state.toast);
   const dismiss = useStore((state) => state.dismissToast);
+  const pendingUndoTrack = useStore((state) => state.pendingUndoTrack);
+  const undoDismiss = useStore((state) => state.undoDismiss);
 
   if (!toast) return null;
 
@@ -29,6 +31,17 @@ export function Toast() {
         <Icon size={13} strokeWidth={2.6} />
       </span>
       <span className="min-w-0 flex-1 break-words">{toast.message}</span>
+      {pendingUndoTrack && (
+        <button
+          type="button"
+          onClick={() => undoDismiss(pendingUndoTrack)}
+          aria-label="Hide all by artist"
+          className="-mr-1 mt-0.5 flex-shrink-0 rounded-lg p-0.5 text-[var(--text-faint)] transition-colors hover:text-[var(--text)]"
+        >
+          <X size={15} />
+          <span className="ml-1 text-[10px]">Hide all</span>
+        </button>
+      )}
       <button
         type="button"
         onClick={dismiss}

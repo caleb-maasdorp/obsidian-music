@@ -171,6 +171,9 @@ export function SearchView() {
   const notify = useStore((state) => state.notify);
   const library = useStore((state) => state.library);
   const stats = useStore((state) => state.stats);
+  const dismissSearchResult = useStore((state) => state.dismissSearchResult);
+  const dismissedTrackIds = useStore((state) => state.dismissedTrackIds);
+  const dismissedArtists = useStore((state) => state.dismissedArtists);
   const { busyId: downloadBusyId, download } = useDownloadTrack();
   const { busyId: cacheBusyId, cache } = useOfflineCacheTrack();
 
@@ -241,9 +244,10 @@ export function SearchView() {
       if (nextTab === 'tracks') {
         const active = nextSources.length > 0 ? nextSources : (['soundcloud', 'audiomack', 'youtube'] as SourceFilter[]);
         const jobs = active.map(async (source) => {
-          if (source === 'soundcloud') return (await searchSoundCloud(trimmed, 1, 16)).tracks;
-          if (source === 'audiomack') return (await searchAudiomack(trimmed, 1, 16)).tracks;
-          return (await searchYouTube(trimmed, 1, 12)).tracks;
+          const hints = { dismissedIds: dismissedTrackIds, dismissedArtists, followedArtists: taste.followedArtists };
+          if (source === 'soundcloud') return (await searchSoundCloud(trimmed, 1, 16, hints)).tracks;
+          if (source === 'audiomack') return (await searchAudiomack(trimmed, 1, 16, hints)).tracks;
+          return (await searchYouTube(trimmed, 1, 12, hints)).tracks;
         });
         const settled = await Promise.allSettled(jobs);
         if (requestRef.current !== requestId) return;
@@ -361,7 +365,13 @@ export function SearchView() {
     notify(`Added "${track.title}" to your library.`, 'success');
   };
 
-  const handlePlay = (track: Track, queue: Track[]) => {
+  const dismissTrack = (track: Track) => {
+  // Call the store action to dismiss this track/artist
+  // This sets pendingUndoTrack and shows the undo toast with "Hide all by [Artist]" option
+  dismissSearchResult(track, false); // hideArtist=false: only dismiss this track, not artist
+};
+
+const handlePlay = (track: Track, queue: Track[]) => {
     if (!track.audioUrl && track.source !== 'youtube') {
       if (track.shareUrl) window.open(track.shareUrl, '_blank', 'noopener');
       else notify('This track has no audio stream.', 'info');
@@ -682,6 +692,14 @@ export function SearchView() {
                         <p className="truncate text-[13.5px] font-semibold">{track.title}</p>
                         <p className="mt-0.5 flex items-center gap-1.5 truncate text-xs text-[var(--text-muted)]">
                           <span className="truncate">{track.artist}</span>
+                          <button
+                            type="button"
+                            title="Hide track & train search"
+                            className="ml-1 text-[var(--text-faint)] hover:text-red-400 text-xs transition-colors"
+                            onClick={() => dismissTrack(track)}
+                          >
+                            ×
+                          </button>
                           <span className="text-[var(--text-faint)]">&middot;</span>
                           <span className="hidden truncate sm:inline">{track.album}</span>
                         </p>
