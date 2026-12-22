@@ -12,7 +12,8 @@ export type SourceAdapterType =
   | 'subsonic'
   | 'navidrome'
   | 'external-module'
-  | 'external-js';
+  | 'external-js'
+  | 'itunes';
 
 /** Top-level app views. */
 export type ViewId = 'home' | 'search' | 'playlists' | 'library' | 'settings';

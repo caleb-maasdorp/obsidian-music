@@ -460,7 +460,7 @@ app.get('/api/soundcloud/resolve', async (req: Request, res: Response) => {
     const llmModel = headerValue(req, 'x-ai-model') || process.env.AI_MODEL || '';
     const llmBaseUrl = headerValue(req, 'x-ai-base-url') || process.env.AI_BASE_URL || '';
     const llm = llmKey ? { endpoint: llmBaseUrl || 'https://api.openai.com/v1', key: llmKey, model: llmModel } : null;
-    const filtered = await filterAuthenticTracks([mapped] as TrackShape[], '', llm);
+    const filtered = await filterAuthenticTracks([mapped], '', llm);
     const finalTrack = filtered[0] ?? mapped;
 
     res.setHeader('Cache-Control', 'public, max-age=120');
@@ -472,7 +472,6 @@ app.get('/api/soundcloud/resolve', async (req: Request, res: Response) => {
       mime: 'audio/mpeg',
       ext: 'mp3',
       source: 'soundcloud',
-      trackId: finalTrack.sourceId,
     });
   } catch (error) {
     console.error('[soundcloud] resolve failed:', error);
@@ -711,7 +710,7 @@ app.get('/api/youtube/playlist', async (req: Request, res: Response) => {
     const llmModel = headerValue(req, 'x-ai-model') || process.env.AI_MODEL || '';
     const llmBaseUrl = headerValue(req, 'x-ai-base-url') || process.env.AI_BASE_URL || '';
     const llm = llmKey ? { endpoint: llmBaseUrl || 'https://api.openai.com/v1', key: llmKey, model: llmModel } : null;
-    const filtered = await filterAuthenticTracks(tracks as TrackShape[], '', llm);
+    const filtered = await filterAuthenticTracks(tracks, '', llm);
     res.setHeader('Cache-Control', 'public, max-age=300');
     res.json({ playlistId, tracks: filtered, total: filtered.length });
   } catch (error) {
@@ -3028,9 +3027,14 @@ app.use('/api', (_req: Request, res: Response) => {
 
 // ===== Static client hosting =====
 
-const clientDist = path.resolve(__dirname, '..', 'client', 'dist');
-if (fs.existsSync(clientDist)) {
-  app.use(express.static(clientDist, { index: false }));
+// In the Electron layout the client dist is bundled next to the server.
+// The OBSIDIAN_STATIC_DIR env var overrides the default location.
+const obsidianStaticDir =
+  process.env.OBSIDIAN_STATIC_DIR ||
+  path.resolve(__dirname, '..', 'client', 'dist');
+
+if (fs.existsSync(obsidianStaticDir)) {
+  app.use(express.static(obsidianStaticDir, { index: false }));
 }
 
 // Start server

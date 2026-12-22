@@ -1,0 +1,38 @@
+{
+  "name": "music-player",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "scripts": {
+    "build": "npm run build --prefix client && npm run build --prefix server && electron-builder --win nsis",
+    "dist:win": "npm run build --prefix client && npm run build --prefix server && electron-builder --win nsis",
+    "build:client": "npm run build --prefix client",
+    "build:server": "npm run build --prefix server",
+    "electron:dev": "electron ."
+  },
+  "dependencies": {
+    "electron": "^32.0.0",
+    "electron-builder": "^24.13.3",
+    "electron-updater": "^6.3.1"
+  },
+  "devDependencies": {
+    "wait-on": "^7.2.0"
+  },
+  "build": {
+    "appId": "com.obsidian.music",
+    "productName": "Obsidian Music",
+    "directories": {
+      "output": "dist"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true
+    },
+    "files": [
+      "client/dist",
+      "server/dist",
+      "server/client/dist",
+      "electron/**"
+    ]
+  }

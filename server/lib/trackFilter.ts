@@ -45,11 +45,11 @@ export function shouldRejectDeterministic(track: TrackShape, query: string): boo
 }
 
 /** Optional AI semantic reranker – runs with a 2.5 s timeout. */
-export async function aiSemanticFilter(
-  tracks: TrackShape[],
+export async function aiSemanticFilter<T extends TrackShape>(
+  tracks: T[],
   query: string,
   llm: { endpoint: string; key: string; model: string } | null,
-): Promise<TrackShape[]> {
+): Promise<T[]> {
   // If no LLM config, skip AI filtering.
   if (!llm) {
     return tracks;
@@ -136,11 +136,11 @@ export async function aiSemanticFilter(
  *                   If null or omitted, only the deterministic gate runs.
  * @returns        Filtered tracks with in‑authentic entries removed.
  */
-export async function filterAuthenticTracks(
-  tracks: TrackShape[],
+export async function filterAuthenticTracks<T extends TrackShape>(
+  tracks: T[],
   query: string,
   llm: { endpoint: string; key: string; model: string } | null,
-): Promise<TrackShape[]> {
+): Promise<T[]> {
   // 1️⃣ Deterministic gatekeeper – always runs.
   let filtered = tracks.filter((t) => !shouldRejectDeterministic(t, query));
 
