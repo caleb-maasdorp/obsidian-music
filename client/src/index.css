@@ -9,7 +9,7 @@
 
 :root {
   color-scheme: dark;
-  --sb-w: 268px;
+  --sb-w: 240px;
 }
 
 html[data-theme='obsidian'] {
@@ -494,6 +494,7 @@ textarea.input {
 
 .app-shell {
   min-height: var(--app-height, 100vh);
+  --sb-w: 240px;
 }
 
 .app-sidebar {
@@ -504,41 +505,44 @@ textarea.input {
   width: var(--sb-w);
   display: flex;
   flex-direction: column;
-  border-right: 1px solid var(--border);
-  background-color: var(--chrome);
+  border: 1px solid rgba(255, 255, 255, 0.06);
+  border-radius: 12px;
+  background-color: #0e0e11;
+  overflow: hidden;
   transform: translateX(0);
-  transition: width 0.36s cubic-bezier(0.32, 0.72, 0, 1),
-    background-color 0.3s ease;
-}
-
-.app-main {
-  min-height: var(--app-height, 100vh);
-  margin-left: var(--sb-w);
-  transition: margin-left 0.36s cubic-bezier(0.32, 0.72, 0, 1);
+  transition: width 0.2s ease, background-color 0.3s ease;
 }
 
 @media (min-width: 1024px) {
   .app-shell.sb-collapsed {
-    --sb-w: 84px;
+    --sb-w: 72px;
+  }
+
+  .app-sidebar.sb-mini {
+    width: 72px;
   }
 }
 
 @media (max-width: 1023px) {
-  :root {
+  .app-shell {
     --sb-w: 0px;
   }
 
   .app-sidebar {
     display: none;
-    width: 0px;
+    position: fixed;
+    top: 0;
+    bottom: 0;
+    left: 0;
+    width: min(280px, 86vw);
     z-index: 80;
-    background-color: var(--surface-solid);
+    background-color: #0e0e11;
     transform: translateX(0);
     transition: transform 0.44s cubic-bezier(0.32, 0.72, 0, 1);
   }
 
   .app-sidebar.mobile-open {
-    display: block;
+    display: flex;
     transform: translateX(0);
   }
 }
@@ -591,7 +595,7 @@ textarea.input {
    ========================================================================== */
 
 .topbar {
-  background-color: var(--chrome);
+  background-color: rgba(14, 14, 17, 0.82);
   -webkit-backdrop-filter: blur(28px) saturate(150%);
   backdrop-filter: blur(28px) saturate(150%);
 }
@@ -614,6 +618,16 @@ textarea.input {
   }
 
   .sb-mini .brand-grad {
+    margin-left: auto;
+    margin-right: auto;
+  }
+
+  .sb-mini nav {
+    padding-left: 10px;
+    padding-right: 10px;
+  }
+
+  .sb-mini .sb-playlist-thumb {
     margin-left: auto;
     margin-right: auto;
   }
@@ -732,33 +746,41 @@ textarea.input {
 
 .player-bar {
   position: fixed;
-  left: var(--sb-w);
-  right: 0;
-  bottom: 0;
+  left: calc(var(--sb-w) + 16px);
+  right: 8px;
+  bottom: 8px;
   z-index: 50;
-  height: 92px;
-  border-top: 1px solid var(--border);
-  background-color: var(--chrome);
-  transition: left 0.36s cubic-bezier(0.32, 0.72, 0, 1);
+  height: 88px;
+  border: 1px solid rgba(255, 255, 255, 0.06);
+  border-radius: 14px;
+  background-color: #0e0e11;
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.35);
+  overflow: hidden;
+  transition: left 0.2s ease, background-color 0.3s ease;
+}
+
+@media (max-width: 1023px) {
+  .player-bar {
+    left: 8px;
+  }
 }
 
 .right-panel {
-  position: fixed;
-  top: 0;
-  right: 0;
-  bottom: 92px;
-  z-index: 45;
-  width: 372px;
-  border-left: 1px solid var(--border);
-  background-color: var(--chrome);
-  transform: translateX(0);
-  transition: transform 0.44s cubic-bezier(0.32, 0.72, 0, 1), opacity 0.3s ease;
-  will-change: transform;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  width: 360px;
+  max-width: 360px;
+  flex-shrink: 0;
+  border: 1px solid rgba(255, 255, 255, 0.06);
+  border-radius: 12px;
+  background-color: #0e0e11;
+  overflow: hidden;
 }
 
 .right-panel.closed {
-  transform: translateX(102%);
-  pointer-events: none;
+  display: none;
 }
 
 .mobile-dock {

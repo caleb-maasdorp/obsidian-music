@@ -36,11 +36,12 @@ export function Cover({
           alt={alt}
           loading="lazy"
           draggable={false}
+          className="h-full w-full object-cover"
           onError={() => setFailed(true)}
         />
       ) : (
         <div
-          className="w-full h-full rounded-xl flex items-center justify-center"
+          className="flex h-full w-full items-center justify-center rounded-[inherit]"
           style={{ background: 'linear-gradient(135deg, #1a1a2e 0%, #16213e 100%)' }}
         >
           <Music

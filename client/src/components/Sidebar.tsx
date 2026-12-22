@@ -14,6 +14,7 @@ import {
 import { useStore } from '../store';
 import type { ViewId } from '../types';
 import { cx } from '../utils/format';
+import { Cover } from './common';
 
 interface NavItem {
   id: ViewId;
@@ -57,17 +58,24 @@ export function Sidebar() {
 
       <aside
         className={cx(
-          'app-sidebar glass',
+          'app-sidebar',
           'relative',
           'shrink-0',
           'hidden',
-          'md:flex',
+          'lg:flex',
+          'rounded-xl',
+          'border',
+          'border-white/[0.06]',
+          'bg-[#0e0e11]',
+          'overflow-hidden',
+          'transition-all',
+          'duration-200',
+          sidebarCollapsed ? 'sb-mini w-[72px]' : 'w-60',
           mobileOpen && 'mobile-open',
-          sidebarCollapsed && 'sb-mini',
         )}
         aria-label="Primary navigation"
       >
-        <div className="sb-row flex items-center gap-2.5 px-4 pb-3 pt-5">
+        <div className={cx('sb-row flex items-center gap-2.5 px-4 pb-3 pt-5', sidebarCollapsed && 'sb-mini-header')}>
           <span className="brand-grad flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-2xl text-[var(--accent-contrast)] shadow-lg">
             <Music2 size={20} strokeWidth={2.6} />
           </span>
@@ -89,7 +97,7 @@ export function Sidebar() {
           </button>
         </div>
 
-        <nav className="scroll-area flex-1 px-3 pb-3">
+        <nav className="scroll-area flex-1 overflow-x-hidden px-3 pb-3">
           <p className="sb-label mb-1.5 px-2.5 pt-2 text-[10px] font-bold uppercase tracking-[0.16em] text-[var(--text-faint)]">
             Discover
           </p>
@@ -107,7 +115,7 @@ export function Sidebar() {
                   className={cx(
                     'nav-item sb-row',
                     active && 'active',
-                    sidebarCollapsed && 'lg:justify-center lg:px-0',
+                    sidebarCollapsed && 'lg:justify-center lg:gap-0 lg:px-0',
                   )}
                 >
                   <Icon size={18} className="flex-shrink-0" />
@@ -125,7 +133,7 @@ export function Sidebar() {
           <p className="sb-label mb-1.5 mt-5 px-2.5 text-[10px] font-bold uppercase tracking-[0.16em] text-[var(--text-faint)]">
             Your playlists
           </p>
-          <div className="flex flex-col gap-0.5">
+          <div className="flex flex-col gap-1">
             {playlists.length === 0 ? (
               <p className="sb-label px-2.5 py-1 text-xs leading-relaxed text-[var(--text-faint)]">
                 No playlists yet. Create one with AI or from the Playlists page.
@@ -139,10 +147,15 @@ export function Sidebar() {
                   onClick={() => go('playlists')}
                   className={cx(
                     'flex items-center gap-2.5 rounded-xl px-2.5 py-2 text-left text-[13px] font-medium text-[var(--text-muted)] transition-colors hover:bg-[var(--surface-3)] hover:text-[var(--text)]',
-                    sidebarCollapsed && 'lg:justify-center lg:px-0',
+                    sidebarCollapsed && 'lg:justify-center lg:gap-0 lg:px-1',
                   )}
                 >
-                  <ListMusic size={15} className="flex-shrink-0 text-[var(--text-faint)]" />
+                  <Cover
+                    src={playlist.coverArt}
+                    alt={playlist.title}
+                    className="sb-playlist-thumb h-7 w-7 flex-shrink-0"
+                    rounded="rounded-lg"
+                  />
                   <span className="sb-label min-w-0 flex-1 truncate">{playlist.title}</span>
                   <span className="sb-label tabular-nums text-[10.5px] text-[var(--text-faint)]">
                     {playlist.trackIds.length}
@@ -161,7 +174,7 @@ export function Sidebar() {
             aria-label={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
             className={cx(
               'mt-1 hidden w-full items-center gap-2 rounded-xl px-2.5 py-2 text-xs font-medium text-[var(--text-faint)] transition-colors hover:bg-[var(--surface-3)] hover:text-[var(--text)] lg:flex',
-              sidebarCollapsed && 'justify-center px-0',
+              sidebarCollapsed && 'justify-center gap-0 px-0',
             )}
           >
             {sidebarCollapsed ? <ChevronRight size={15} /> : <ChevronLeft size={15} />}

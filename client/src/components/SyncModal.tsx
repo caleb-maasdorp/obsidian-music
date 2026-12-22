@@ -1,17 +1,47 @@
 /**
- * Sync modal – QR pairing + manual code entry for mobile↔desktop sync.
- *
- * Uses qrcode.react v4.2.0 for QR code rendering.
- * On mount, reads ?pair=CODE from query string and confirms the pairing.
+ * Sync modal: QR pairing + manual 6-digit code entry for mobile/desktop sync.
  */
-
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
+import { Loader2, QrCode, RefreshCw, X } from 'lucide-react';
 import { QRCodeSVG } from 'qrcode.react';
+import { getErrorMessage } from '../api/base';
+import {
+  createSyncSession,
+  isSyncCodeValid,
+  pullSyncState,
+  pushSyncState,
+  collectClientState,
+  type SyncSession,
+  type SyncState,
+} from '../api/sync';
 import { useStore } from '../store';
-import { pullSyncState, isSyncCodeValid, applySyncedState, pushSyncState } from '../api/sync';
-import type { SyncState } from '../api/sync';
+import { loadTaste, mergeTaste } from '../utils/taste';
 
 const MANUAL_MAX_ATTEMPTS = 3;
+
+function applySyncToStore(state: SyncState): void {
+  const store = useStore.getState();
+  for (const id of state.likedSongs ?? []) {
+    if (!store.likedIds.includes(id)) store.toggleLike(id);
+  }
+  for (const [id, playlist] of Object.entries(state.playlists ?? {})) {
+    const existing = store.playlists.find((item) => item.id === id);
+    if (existing) {
+      const merged = Array.from(new Set([...existing.trackIds, ...playlist.trackIds]));
+      store.updatePlaylist(id, { title: existing.title || playlist.title, trackIds: merged });
+    } else {
+      store.createPlaylist({
+        title: playlist.title || 'Synced playlist',
+        trackIds: playlist.trackIds ?? [],
+        coverArt: undefined,
+        source: 'manual',
+      });
+    }
+  }
+  if (state.followedArtists?.length) {
+    mergeTaste(loadTaste(), { followedArtists: state.followedArtists });
+  }
+}
 
 export function SyncModal({
   isOpen,
@@ -20,190 +50,273 @@ export function SyncModal({
   isOpen: boolean;
   setIsOpen: (open: boolean) => void;
 }) {
-  const { notify: storeNotify } = useStore();
-  const storeNotifyFn = (msg: string, kind: 'info' | 'success' | 'error' = 'info') => {
-    storeNotify?.(msg, kind);
-  };
+  const notify = useStore((state) => state.notify);
 
-  const [code, setCode] = useState<string>('');
-  const [manualCode, setManualCode] = useState<string>('');
-  const [manualAttempts, setManualAttempts] = useState<number>(0);
-  const [qrData, setQrData] = useState<{ code: string; token: string } | null>(null);
-  const [pairingConfirmed, setPairingConfirmed] = useState<boolean>(false);
-  const [syncing, setSyncing] = useState<boolean>(false);
+  const [session, setSession] = useState<SyncSession | null>(null);
+  const [creating, setCreating] = useState(false);
+  const [manualCode, setManualCode] = useState('');
+  const [manualAttempts, setManualAttempts] = useState(0);
+  const [pairingConfirmed, setPairingConfirmed] = useState(false);
+  const [syncing, setSyncing] = useState(false);
+  const [mode, setMode] = useState<'show' | 'enter'>('show');
+  const [error, setError] = useState<string | null>(null);
 
-  if (!isOpen) return null;
+  const currentClientState = useCallback((): SyncState => {
+    const store = useStore.getState();
+    const playlists: Record<string, { title: string; trackIds: string[] }> = {};
+    for (const playlist of store.playlists) {
+      playlists[playlist.id] = { title: playlist.title, trackIds: playlist.trackIds };
+    }
+    const taste = loadTaste();
+    return collectClientState({
+      likedTrackIds: store.likedIds,
+      playlists,
+      followedArtists: taste.followedArtists,
+      listeningHistory: taste.listeningHistory,
+      tasteDNA: {},
+    });
+  }, []);
 
-  // Read ?pair=CODE from URL on mount
+  const startSession = useCallback(async () => {
+    setCreating(true);
+    setError(null);
+    try {
+      const created = await createSyncSession(currentClientState());
+      setSession(created);
+    } catch (err) {
+      setError(getErrorMessage(err));
+    } finally {
+      setCreating(false);
+    }
+  }, [currentClientState]);
+
+  // Create a fresh pairing session whenever the modal opens.
+  useEffect(() => {
+    if (!isOpen) return;
+    setManualCode('');
+    setManualAttempts(0);
+    setPairingConfirmed(false);
+    setError(null);
+    setMode('show');
+    void startSession();
+  }, [isOpen, startSession]);
+
+  // Read ?pair=CODE from URL on mount (mobile deep link).
   useEffect(() => {
     const search = new URLSearchParams(window.location.search);
     const pair = search.get('pair');
-    if (pair) {
+    if (pair && /^\d{6}$/.test(pair)) {
       setManualCode(pair);
-      setManualAttempts(1);
-      // Auto-confirm a valid code by attempting pull
-      attemptPairing(pair);
+      setMode('enter');
     }
   }, []);
 
-  // When manual code changes, generate QR if it looks like a 6-digit code
-  useEffect(() => {
-    const val = manualCode.trim();
-    if (/^\d{6}$/.test(val)) {
-      // Generate QR for this code – we'll pair by pulling state first,
-      // then the server will respond with the session info.
-      // For now, set the QR to just show the code.
-      setQrData(null); // no visual QR needed for manual; we just show the code
-      attemptPairing(val);
-    } else if (val && !/^\d{6}$/.test(val)) {
-      setQrData(null);
-    } else {
-      setQrData(null);
-    }
-  }, [manualCode]);
-
-  const attemptPairing = async (code: string) => {
-    if (!/^\d{6}$/.test(code)) {
-      storeNotifyFn('Invalid pairing code. Please use a 6-digit code.', 'error');
-      setManualAttempts(prev => Math.min(prev + 1, MANUAL_MAX_ATTEMPTS));
-      return;
-    }
-    setSyncing(true);
-    try {
-      const result = await pullSyncState(code);
-      // Server returned state – pairing successful
-      setPairingConfirmed(true);
-      setCode(code);
-      storeNotifyFn('Paired successfully! Sync is now active.', 'success');
-      // Apply the synced state to local store
-      applySyncedState(result.state);
-      // Close modal after a moment
-      setTimeout(() => {
-        setIsOpen(false);
-      }, 1500);
-    } catch (err: any) {
-      const msg = err?.error || ' pairing failed. Please check the code and try again.';
-      storeNotifyFn(`Pairing failed${msg}`, 'error');
-      setManualAttempts(prev => Math.min(prev + 1, MANUAL_MAX_ATTEMPTS));
-      if (manualAttempts >= MANUAL_MAX_ATTEMPTS) {
-        setTimeout(() => setIsOpen(false), 500);
+  const attemptPairing = useCallback(
+    async (rawCode: string) => {
+      const code = rawCode.trim();
+      if (!/^\d{6}$/.test(code)) {
+        setError('Invalid pairing code. Please use a 6-digit code.');
+        return;
       }
-    } finally {
-      setSyncing(false);
-    }
-  };
+      setSyncing(true);
+      setError(null);
+      try {
+        const result = await pullSyncState(code);
+        applySyncToStore(result.state);
+        setManualCode(code);
+        setPairingConfirmed(true);
+        notify('Paired successfully! Sync is now active.', 'success');
+        window.setTimeout(() => setIsOpen(false), 1500);
+      } catch (err) {
+        const nextAttempts = Math.min(manualAttempts + 1, MANUAL_MAX_ATTEMPTS);
+        setManualAttempts(nextAttempts);
+        setError(getErrorMessage(err) || 'Pairing failed. Check the code and try again.');
+      } finally {
+        setSyncing(false);
+      }
+    },
+    [manualAttempts, notify, setIsOpen],
+  );
 
-  const handleManualEnter = async (e: React.KeyboardEvent) => {
-    if (e.key !== 'Enter') return;
-    e.preventDefault();
-    const code = manualCode.trim();
-    if (!code) return;
-    attemptPairing(code);
-  };
+  // Auto-pair when a full 6-digit code is typed.
+  useEffect(() => {
+    if (!isOpen || mode !== 'enter') return;
+    const value = manualCode.trim();
+    if (/^\d{6}$/.test(value) && !syncing && !pairingConfirmed) {
+      void attemptPairing(value);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [manualCode, mode, isOpen]);
 
   const handlePush = async () => {
-    if (!code) return;
+    if (!session) return;
     setSyncing(true);
+    setError(null);
     try {
-      // Collect current client state – in a real app these would come from the store
-      const state: SyncState = {
-        likedSongs: [],
-        playlists: {},
-        followedArtists: [],
-        listeningHistory: [],
-        tasteDNA: {},
-      };
-      const result = await pushSyncState(code, code, state);
-      applySyncedState(result.state);
-      storeNotifyFn('Push sent.', 'success');
-    } catch (err: any) {
-      storeNotifyFn(`Push failed: ${err?.error || ''}`, 'error');
+      const result = await pushSyncState(session.code, session.token, currentClientState());
+      applySyncToStore(result.state);
+      notify('Sync state pushed to the paired device.', 'success');
+    } catch (err) {
+      setError(getErrorMessage(err));
     } finally {
       setSyncing(false);
     }
   };
 
-  if (pairingConfirmed) {
-    return (
-      <div className="fixed inset-0 bg-black/60 backdrop-blur z-50 flex items-center justify-center">
-        <div className="bg-[var(--surface-0)] rounded-2xl p-8 max-w-sm w-full border border-[var(--border)]">
-          <h2 className="text-xl font-bold mb-4">Synced!</h2>
-          <p className="text-[var(--text-muted)] mb-6">
-            Your devices are now in sync. Library, playlists and history have been merged.
-          </p>
-          <button
-            onClick={() => setIsOpen(false)}
-            className="btn btn-primary w-full"
-          >
-            Close
-          </button>
-        </div>
-      </div>
-    );
-  }
+  if (!isOpen) return null;
 
-  // No valid 6-digit code yet – show QR + manual entry
   return (
-    <div className="fixed inset-0 bg-black/60 backdrop-blur z-50 flex items-center justify-center">
-      <div className="bg-[var(--surface-0)] rounded-2xl p-8 max-w-sm w-full border border-[var(--border)]">
-        <h2 className="text-xl font-bold mb-6">Sync Desktop with Mobile</h2>
+    <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm">
+      <div className="relative w-full max-w-sm rounded-2xl border border-white/10 bg-[#111114] p-6 text-[var(--text)] shadow-2xl">
+        <button
+          type="button"
+          onClick={() => setIsOpen(false)}
+          className="absolute right-3 top-3 rounded-lg p-1.5 text-[var(--text-muted)] transition-colors hover:bg-white/10 hover:text-white"
+          aria-label="Close sync dialog"
+        >
+          <X size={16} />
+        </button>
 
-        {/* QR code section – show a placeholder when we have a code to share */}
-        {qrData ? (
-          <div className="mb-6">
-            <QRCodeSVG value={code} size={160} />
-            <p className="mt-2 text-xs text-[var(--text-muted)] center-block">
-              Share this code on your phone
+        {pairingConfirmed ? (
+          <>
+            <h2 className="mb-3 text-xl font-bold">Synced!</h2>
+            <p className="mb-6 text-sm text-[var(--text-muted)]">
+              Your devices are now in sync. Library, playlists and history have been merged.
             </p>
-          </div>
-        ) : (
-          <div className="mb-4 text-center">
-            <span className="text-[var(--text-muted)] text-sm">
-              Or enter the 6-digit code shown on your phone:
-            </span>
-            <input
-              value={manualCode}
-              onChange={(e) => setManualCode(e.target.value)}
-              onKeyDown={handleManualEnter}
-              type="text"
-              inputMode="numeric"
-              maxLength={6}
-              className="mt-2 block w-full rounded-xl border border-[var(--border)] px-4 py-3 text-3xl text-center font-mono focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
-              placeholder="123456"
-            />
-          </div>
-        )}
-
-        {/* Status line */}
-        {isSyncCodeValid(code) ? (
-          <p className="mt-3 text-sm text-emerald-400">
-            Code is valid and ready for sync.
-          </p>
-        ) : (
-          <p className="mt-3 text-sm text-[var(--text-muted)]">
-            Enter a 6-digit pairing code to begin sync.
-          </p>
-        )}
-
-        {/* Buttons */}
-        <div className="mt-6 flex flex-col sm:flex-row gap-3">
-          {code ? (
-            <button
-              onClick={handlePush}
-              disabled={syncing}
-              className="flex-1 btn btn-secondary"
-            >
-              {syncing ? 'Syncing…' : 'Push to Mobile'}
+            <button type="button" onClick={() => setIsOpen(false)} className="btn btn-primary w-full">
+              Close
             </button>
-          ) : null}
-          <button
-            onClick={() => setIsOpen(false)}
-            disabled={syncing}
-            className="flex-1 btn btn-outline"
-          >
-            Cancel
-          </button>
-        </div>
+          </>
+        ) : (
+          <>
+            <h2 className="mb-1 flex items-center gap-2 text-lg font-bold">
+              <QrCode size={18} className="text-emerald-400" /> Sync Desktop with Mobile
+            </h2>
+            <p className="mb-4 text-xs text-[var(--text-muted)]">
+              Scan the QR code or enter the 6-digit code on your other device.
+            </p>
+
+            <div className="mb-4 grid grid-cols-2 gap-1 rounded-xl bg-white/[0.04] p-1 text-xs font-semibold">
+              <button
+                type="button"
+                onClick={() => setMode('show')}
+                className={`rounded-lg px-2 py-2 transition-colors ${
+                  mode === 'show' ? 'bg-white text-black' : 'text-zinc-400 hover:text-white'
+                }`}
+              >
+                Share this device
+              </button>
+              <button
+                type="button"
+                onClick={() => setMode('enter')}
+                className={`rounded-lg px-2 py-2 transition-colors ${
+                  mode === 'enter' ? 'bg-white text-black' : 'text-zinc-400 hover:text-white'
+                }`}
+              >
+                Enter a code
+              </button>
+            </div>
+
+            {error ? (
+              <p className="mb-3 rounded-xl border border-red-400/25 bg-red-400/10 px-3 py-2 text-xs text-red-200">
+                {error}
+              </p>
+            ) : null}
+
+            {mode === 'show' ? (
+              <div className="flex flex-col items-center gap-3">
+                <div className="flex min-h-[180px] w-full items-center justify-center rounded-2xl bg-white p-4">
+                  {creating || !session ? (
+                    <Loader2 size={22} className="animate-spin text-zinc-600" />
+                  ) : (
+                    <QRCodeSVG
+                      value={`${window.location.origin}/?pair=${session.code}`}
+                      size={160}
+                      bgColor="#ffffff"
+                      fgColor="#000000"
+                    />
+                  )}
+                </div>
+                {session ? (
+                  <>
+                    <p className="font-mono text-3xl font-bold tracking-[0.35em] text-white">
+                      {session.code}
+                    </p>
+                    <p className="text-[11px] text-[var(--text-muted)]">
+                      Code expires in 15 minutes. Keep this dialog open to push updates.
+                    </p>
+                    <div className="flex w-full gap-2">
+                      <button
+                        type="button"
+                        onClick={() => void startSession()}
+                        disabled={creating || syncing}
+                        className="btn btn-sm flex-1"
+                      >
+                        <RefreshCw size={13} /> New code
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handlePush}
+                        disabled={syncing}
+                        className="btn btn-primary btn-sm flex-1"
+                      >
+                        {syncing ? <Loader2 size={13} className="animate-spin" /> : null}
+                        Push state
+                      </button>
+                    </div>
+                  </>
+                ) : null}
+              </div>
+            ) : (
+              <div>
+                <input
+                  value={manualCode}
+                  onChange={(event) => {
+                    const next = event.target.value.replace(/\D/g, '').slice(0, 6);
+                    setManualCode(next);
+                    setError(null);
+                  }}
+                  onKeyDown={(event) => {
+                    if (event.key === 'Enter') {
+                      event.preventDefault();
+                      void attemptPairing(manualCode);
+                    }
+                  }}
+                  type="text"
+                  inputMode="numeric"
+                  maxLength={6}
+                  autoFocus
+                  className="block w-full rounded-xl border border-white/10 bg-white/[0.04] px-4 py-3 text-center font-mono text-3xl tracking-[0.35em] text-white focus:border-white/30 focus:outline-none"
+                  placeholder="000000"
+                  aria-label="6-digit pairing code"
+                />
+                <p className="mt-3 text-center text-xs text-[var(--text-muted)]">
+                  {isSyncCodeValid(manualCode)
+                    ? 'Code is valid and ready for sync.'
+                    : 'Enter the 6-digit code from your other device.'}
+                </p>
+                <button
+                  type="button"
+                  onClick={() => void attemptPairing(manualCode)}
+                  disabled={syncing || manualCode.length !== 6}
+                  className="btn btn-primary mt-4 w-full"
+                >
+                  {syncing ? <Loader2 size={14} className="animate-spin" /> : null}
+                  Pair device
+                </button>
+              </div>
+            )}
+
+            <button
+              type="button"
+              onClick={() => setIsOpen(false)}
+              disabled={syncing}
+              className="btn btn-ghost mt-3 w-full"
+            >
+              Cancel
+            </button>
+          </>
+        )}
       </div>
     </div>
   );

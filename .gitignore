@@ -4,3 +4,6 @@ server/data/sc-cache/
 
 # Dependencies
 node_modules/
+
+# Runtime sync sessions
+server/data/sync-sessions.json

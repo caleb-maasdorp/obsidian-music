@@ -65,7 +65,7 @@ export async function createSyncSession(state?: SyncState): Promise<SyncSession>
     }
   );
   // Store in local cache
-  persisted.code && (persisted[resp.code] = resp);
+  if (resp.code) persisted[resp.code] = resp;
   savePersistedSessions(persisted);
   return resp;
 }

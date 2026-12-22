@@ -17,6 +17,7 @@ import { useAppHeight, useOnlineStatus } from './hooks';
 import { useStore } from './store';
 import { TrackContextMenu } from './components/TrackContextMenu';
 import type { ViewId } from './types';
+import { cx } from './utils/format';
 
 function ActiveView({ view }: { view: ViewId }) {
   switch (view) {
@@ -38,6 +39,7 @@ export function App() {
   const activeView = useStore((state) => state.activeView);
   const profilePage = useStore((state) => state.profilePage);
   const theme = useStore((state) => state.theme);
+  const sidebarCollapsed = useStore((state) => state.sidebarCollapsed);
   const fullScreenOpen = useStore((state) => state.player.showFullScreen);
 
   const online = useOnlineStatus();
@@ -59,20 +61,27 @@ export function App() {
   }, [fullScreenOpen]);
 
   return (
-    <div className="flex flex-1 w-full min-w-0 h-full overflow-hidden">
+    <div
+      className={cx(
+        'app-shell flex h-full w-full min-w-0 gap-2 overflow-hidden bg-black p-2',
+        sidebarCollapsed && 'sb-collapsed',
+      )}
+    >
       <Sidebar />
 
-      <main className="flex-1 min-w-0 w-full h-full overflow-y-auto">
-        <TopBar online={online} />
-        <div
-          key={
-            profilePage
-              ? `profile-${profilePage.type}-${profilePage.id ?? (profilePage.type === 'artist' ? profilePage.name : profilePage.title)}`
-              : `view-${activeView}`
-          }
-          className="animate-page-enter w-full"
-        >
-          {profilePage ? <ProfilePage page={profilePage} /> : <ActiveView view={activeView} />}
+      <main className="relative flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-xl border border-white/[0.06] bg-[#0e0e11]">
+        <div className="scroll-area flex-1 min-h-0 overflow-y-auto">
+          <TopBar online={online} />
+          <div
+            key={
+              profilePage
+                ? `profile-${profilePage.type}-${profilePage.id ?? (profilePage.type === 'artist' ? profilePage.name : profilePage.title)}`
+                : `view-${activeView}`
+            }
+            className="animate-page-enter app-content mx-auto w-full max-w-[1440px] px-4 pt-4 sm:px-6 lg:px-8"
+          >
+            {profilePage ? <ProfilePage page={profilePage} /> : <ActiveView view={activeView} />}
+          </div>
         </div>
       </main>
 

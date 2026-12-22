@@ -155,14 +155,14 @@ export function LibraryView() {
       className="relative"
     >
       {/* === Gradient Hero Banner === */}
-      <div className="bg-gradient-to-b from-indigo-700/70 via-purple-950/35 to-transparent flex flex-col sm:flex-row items-start sm:items-end gap-5 -mx-6 -mt-6 px-6 pt-8 pb-6">
-        <div className="relative flex-0">
+      <div className="-mx-4 -mt-4 mb-6 flex flex-col items-start gap-5 bg-gradient-to-b from-indigo-700/60 via-purple-950/30 to-transparent px-4 pb-6 pt-8 sm:-mx-6 sm:-mt-4 sm:flex-row sm:items-end sm:px-6">
+        <div className="shrink-0">
           <div className="w-28 h-28 sm:w-36 sm:h-36 rounded-xl shadow-2xl bg-indigo-500/20 border border-indigo-500/50 flex items-center justify-center">
-            <Heart size={28} className="text-ind-400" />
+            <Heart size={34} className="text-indigo-300" />
           </div>
-          <h1 className="text-3xl font-bold tracking-tight sm:text-xl">Your Library</h1>
+          <h1 className="mt-1 text-3xl font-extrabold tracking-tight sm:text-4xl">Your Library</h1>
         </div>
-        <p className="mt-0 sm:mt-0 text-[var(--text-muted)]">${library.length} tracks · ${offlineCount} saved offline</p>
+        <p className="mt-0 sm:mt-0 text-[var(--text-muted)]">{library.length} tracks &middot; {offlineCount} saved offline</p>
       </div>
 
       {importing ? (

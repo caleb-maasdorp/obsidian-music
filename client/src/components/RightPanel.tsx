@@ -1,8 +1,6 @@
 import { ListMusic, Loader2, Mic2, Trash2, X, Zap, Plus, ArrowLeft, ArrowRight } from 'lucide-react';
 import { useTrackLyrics } from '../hooks/useLyrics';
 import { useStore } from '../store';
-// @ts-ignore
-// @ts-ignore
 import { cx } from '../utils/format';
 import { Cover } from './common';
 import { LyricsSourceNote, LyricsView } from './LyricsView';
@@ -13,6 +11,8 @@ export function RightPanel() {
   const player = useStore((state) => state.player);
   const setShowQueue = useStore((state) => state.setShowQueue);
   const removeFromQueue = useStore((state) => state.removeFromQueue);
+  const moveQueueItem = useStore((state) => state.moveQueueItem);
+  const clearQueue = useStore((state) => state.clearQueue);
   const setShowLyrics = useStore((state) => state.setShowLyrics);
   const seekTo = useStore((state) => state.seekTo);
 
@@ -21,14 +21,17 @@ export function RightPanel() {
   const track = player.currentTrack;
   const { status, lyrics } = useTrackLyrics(track);
 
+  if (!open) return null;
+
+  const nextIndex = player.queue.findIndex((_item, index) => index !== player.queueIndex);
+  const lastIndex = player.queue.length - 1;
+
   return (
     <aside
       className={cx(
-        'right-panel glass w-80 shrink-0 border-l border-white/10 bg-zinc-950/95 hidden lg:block',
-        !open && 'closed',
+        'right-panel hidden lg:flex rounded-xl border border-white/[0.06] bg-[#0e0e11] shrink-0',
       )}
       aria-label={mode === 'queue' ? 'Playback queue' : 'Lyrics'}
-      aria-hidden={!open}
     >
       <div className="flex items-center gap-1 border-b border-[var(--border)] px-3 py-3">
         <button
@@ -114,44 +117,26 @@ export function RightPanel() {
             <button
               type="button"
               className="btn btn-sm btn-ghost"
+              disabled={nextIndex < 0}
               onClick={() => {
-                // @ts-ignore
-                setState((prev) => {
-                  if (prev.player.queue.length === 0) return prev;
-                  const newQueue = [...prev.player.queue];
-                  const first = newQueue[0];
-                  newQueue.splice(0, 1);
-                  newQueue.push(first);
-                  return { player: { ...prev.player, queue: newQueue } };
-                });
+                if (nextIndex > 0) moveQueueItem(nextIndex, nextIndex - 1);
               }}>
               <ArrowLeft size={12} /> Move Up
             </button>
             <button
               type="button"
               className="btn btn-sm btn-ghost"
+              disabled={nextIndex < 0 || nextIndex >= lastIndex}
               onClick={() => {
-                // @ts-ignore
-                setState((prev) => {
-                  if (prev.player.queue.length <= 1) return prev;
-                  const newQueue = [...prev.player.queue];
-                  const last = newQueue.pop();
-                  newQueue.unshift(last);
-                  return { player: { ...prev.player, queue: newQueue } };
-                });
+                if (nextIndex >= 0 && nextIndex < lastIndex) moveQueueItem(nextIndex, nextIndex + 1);
               }}>
               <ArrowRight size={12} /> Move Down
             </button>
             <button
               type="button"
               className="btn btn-sm btn-danger"
-              onClick={() => {
-                // @ts-ignore
-                setState((prev) => {
-                  if (prev.player.queue.length === 0) return prev;
-                  return { player: { ...prev.player, queue: [] } };
-                });
-              }}>
+              disabled={player.queue.length === 0}
+              onClick={() => clearQueue()}>
               <Trash2 size={12} /> Clear
             </button>
           </div>

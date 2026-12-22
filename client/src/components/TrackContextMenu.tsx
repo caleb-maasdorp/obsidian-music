@@ -1,410 +1,330 @@
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import {
+  Disc3,
+  Download,
+  HardDriveDownload,
+  ListPlus,
+  ListStart,
+  Music2,
+  Plus,
+  Share2,
+  UserRound,
+  X,
+} from 'lucide-react';
+import { useDownloadTrack, useOfflineCacheTrack } from '../hooks/useTrackActions';
 import { useStore } from '../store';
-import { useEffect, useRef, useState } from 'react';
-import type { ReactNode } from 'react';
-import { X } from 'lucide-react';
 
 /**
  * Spotify-style floating context menu that appears on right-click.
- * Positions itself smartly to avoid clipping off-screen.
- * Renders as a bottom sheet on mobile (< 640px).
- * Reads the currently open track from the store's contextMenu state.
+ * Positions itself to avoid clipping off-screen and renders as a bottom sheet on mobile.
  */
 export function TrackContextMenu(): ReactNode | null {
-  const { contextMenu, openTrackContextMenu, closeTrackContextMenu } = useStore((state) => state);
-  const { openArtistPage, openAlbumPage } = useStore((state) => state);
-  const [isMenuOpen, setIsMenuOpen] = useState(false);
+  const contextMenu = useStore((state) => state.contextMenu);
+  const closeTrackContextMenu = useStore((state) => state.closeTrackContextMenu);
+  const playlists = useStore((state) => state.playlists);
+  const updatePlaylist = useStore((state) => state.updatePlaylist);
+  const createPlaylist = useStore((state) => state.createPlaylist);
+  const addToQueue = useStore((state) => state.addToQueue);
+  const playNext = useStore((state) => state.playNext);
+  const addTracks = useStore((state) => state.addTracks);
+  const openArtistPage = useStore((state) => state.openArtistPage);
+  const openAlbumPage = useStore((state) => state.openAlbumPage);
+  const notify = useStore((state) => state.notify);
+  const { busyId: downloadBusyId, download } = useDownloadTrack();
+  const { busyId: cacheBusyId, cache } = useOfflineCacheTrack();
+
   const menuRef = useRef<HTMLDivElement>(null);
-  const docRef = useRef(document);
+  const [playlistQuery, setPlaylistQuery] = useState('');
+  const [newPlaylistName, setNewPlaylistName] = useState('');
+  const [showNewPlaylist, setShowNewPlaylist] = useState(false);
+
+  const open = Boolean(contextMenu);
+  const track = contextMenu?.track;
+
+  // Reset local UI state whenever a new menu opens.
+  useEffect(() => {
+    if (!open) return;
+    setPlaylistQuery('');
+    setShowNewPlaylist(false);
+    setNewPlaylistName('');
+  }, [open, track?.id]);
 
   useEffect(() => {
-    if (contextMenu) {
-      setIsMenuOpen(true);
-    } else {
-      setIsMenuOpen(false);
-    }
-
-    // Update position when contextMenu changes
-    if (contextMenu) {
-      const screenWidth = window.innerWidth;
-      const screenHeight = window.innerHeight;
-      const menuWidth = 280;
-      const menuHeight = 420;
-
-      let left = contextMenu.x;
-      let top = contextMenu.y;
-
-      // Adjust if menu would go past right edge
-      if (left + menuWidth > screenWidth) {
-        left = screenWidth - menuWidth;
-      }
-      if (left < 0) left = 0;
-
-      // Adjust if menu would go past bottom edge
-      if (top + menuHeight > screenHeight) {
-        top = screenHeight - menuHeight;
-      }
-      if (top < 0) top = 0;
-
-      // Apply position
-      if (menuRef.current) {
-        menuRef.current.style.left = `${left}px`;
-        menuRef.current.style.top = `${top}px`;
-      }
-    }
-
-    // Close on Escape
+    if (!open) return;
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        setIsMenuOpen(false);
-        closeTrackContextMenu();
-      }
+      if (event.key === 'Escape') closeTrackContextMenu();
     };
-    docRef.current.addEventListener('keydown', onKeyDown);
-
-    // Close on outside click
-    const handleOutsideClick = (event: MouseEvent) => {
+    const onPointerDown = (event: MouseEvent) => {
       if (menuRef.current && !menuRef.current.contains(event.target as Node)) {
-        setIsMenuOpen(false);
         closeTrackContextMenu();
       }
     };
-    docRef.current.addEventListener('click', handleOutsideClick);
-
-    // Cleanup
+    document.addEventListener('keydown', onKeyDown);
+    document.addEventListener('mousedown', onPointerDown);
     return () => {
-      docRef.current?.removeEventListener('keydown', onKeyDown);
-      docRef.current?.removeEventListener('click', handleOutsideClick);
+      document.removeEventListener('keydown', onKeyDown);
+      document.removeEventListener('mousedown', onPointerDown);
     };
-  }, [contextMenu, openTrackContextMenu, closeTrackContextMenu]);
+  }, [open, closeTrackContextMenu]);
 
-  if (!isMenuOpen || !menuRef.current) return null;
+  const position = useMemo(() => {
+    if (!contextMenu) return { left: 0, top: 0 };
+    const width = typeof window !== 'undefined' ? window.innerWidth : 1280;
+    const height = typeof window !== 'undefined' ? window.innerHeight : 800;
+    const isMobile = width < 640;
+    if (isMobile) return { left: 0, top: 0 };
+    const menuWidth = 288;
+    const menuHeight = Math.min(560, height - 16);
+    const left = Math.max(8, Math.min(contextMenu.x, width - menuWidth - 8));
+    const top = Math.max(8, Math.min(contextMenu.y, height - menuHeight - 8));
+    return { left, top };
+  }, [contextMenu]);
 
-  if (!contextMenu) return null;
+  if (!contextMenu || !track) return null;
 
-  const { track, x, y } = contextMenu;
+  const isMobile =
+    typeof window !== 'undefined' ? window.innerWidth < 640 : false;
+  const filteredPlaylists = playlists.filter((playlist) =>
+    playlist.title.toLowerCase().includes(playlistQuery.trim().toLowerCase()),
+  );
+
+  const addToPlaylist = (playlistId: string, title: string) => {
+    const target = playlists.find((playlist) => playlist.id === playlistId);
+    if (!target) return;
+    if (target.trackIds.includes(track.id)) {
+      notify(`"${track.title}" is already in ${title}.`, 'info');
+      closeTrackContextMenu();
+      return;
+    }
+    updatePlaylist(playlistId, { trackIds: [...target.trackIds, track.id] });
+    addTracks([track]);
+    notify(`Added "${track.title}" to ${title}.`, 'success');
+    closeTrackContextMenu();
+  };
+
+  const handleCreatePlaylist = () => {
+    const title = newPlaylistName.trim();
+    if (!title) return;
+    addTracks([track]);
+    createPlaylist({
+      title,
+      trackIds: [track.id],
+      coverArt: track.coverArt,
+      source: 'manual',
+    });
+    notify(`Created playlist ${title} with "${track.title}".`, 'success');
+    closeTrackContextMenu();
+  };
+
+  const downloadBusy = downloadBusyId === track.id;
+  const cacheBusy = cacheBusyId === track.id;
 
   return (
-    <div
-      ref={menuRef}
-      className="fixed z-50 bg-zinc-950/95 backdrop-blur-xl border border-white/10 rounded-xl shadow-2xl p-3 w-64 text-xs text-zinc-200 max-h-[80vh] overflow-y-auto animate-fade-in"
-      style={{ left: `${x}px`, top: `${y}px` }}
-      onClick={(event) => {
-        event.stopPropagation();
-      }}
-    >
-      <div className="flex items-center justify-between gap-2 px-2 py-1 border-b border-white/5 mb-2">
-        <span className="font-medium truncate">{track.title}</span>
-        <button
-          type="button"
-          onClick={() => setIsMenuOpen(false)}
-          className="hover:text-zinc-400 transition-colors"
-          aria-label="Close context menu"
-        >
-          <X size={14} />
-        </button>
-      </div>
-
-      {/* 1. Add to playlist ► */}
-      <div className="mb-2">
-        <button
-          type="button"
-          onClick={() => setIsMenuOpen(false)}
-          className="flex items-center gap-2 px-2 py-1 rounded hover:bg-zinc-900/50 transition-colors text-zinc-300 cursor-pointer text-zinc-400"
-          aria-label="Add to playlist"
-        >
-          <svg
-            xmlns="http://www.w3.org/2000/svg"
-            className="w-4 h-4"
-            width="16"
-            height="16"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="2"
-            strokeLinecap="round"
-            strokeLinejoin="round"
+    <>
+      {isMobile ? (
+        <div className="fixed inset-0 z-[60] bg-black/60" onClick={closeTrackContextMenu} />
+      ) : null}
+      <div
+        ref={menuRef}
+        role="menu"
+        className={
+          isMobile
+            ? 'fixed inset-x-2 bottom-2 z-[65] max-h-[80vh] overflow-y-auto rounded-2xl border border-white/10 bg-[#121216]/98 p-2 text-xs text-zinc-200 shadow-2xl backdrop-blur-xl'
+            : 'fixed z-[65] w-72 max-h-[80vh] overflow-y-auto rounded-2xl border border-white/10 bg-[#121216]/98 p-2 text-xs text-zinc-200 shadow-2xl backdrop-blur-xl'
+        }
+        style={isMobile ? undefined : { left: position.left, top: position.top }}
+        onClick={(event) => event.stopPropagation()}
+        onContextMenu={(event) => event.preventDefault()}
+      >
+        <div className="mb-1.5 flex items-center gap-2 border-b border-white/5 px-2 py-1.5">
+          <span className="min-w-0 flex-1 truncate text-[13px] font-semibold">{track.title}</span>
+          <button
+            type="button"
+            onClick={closeTrackContextMenu}
+            className="rounded-md p-1 text-zinc-400 transition-colors hover:bg-white/10 hover:text-white"
+            aria-label="Close context menu"
           >
-            <path d="M5 12h14M12 5l7 7-7 7" />
-          </svg>
-          <span>Add to playlist ▼</span>
-        </button>
+            <X size={14} />
+          </button>
+        </div>
 
-        {/* Flyout submenu: Add to playlist */}
-        {window.innerWidth >= 640 ? (
-          <div
-            className="mt-1 max-h-80 overflow-y-auto scroll-area rounded-xl border border-white/5 bg-black/20 p-1.5 text-sm"
-            style={{ maxHeight: 200 }}
-          >
-            <p className="px-1 pt-0.5 text-[10px] font-semibold uppercase tracking-wider text-zinc-500">
-              Your playlists
-            </p>
-            <div>
-              <div className="px-1 pb-1 border-b border-white/5">
-                <input
-                  type="text"
-                  placeholder="Search playlists..."
-                  className="w-full bg-zinc-900/50 border rounded px-2 py-1 text-zinc-300 placeholder-zinc-500 focus:outline-none focus:border-zinc-400"
-                />
-              </div>
-              <div className="h-48 overflow-y-auto">
-                <p className="p-2 text-zinc-600 text-center opacity-50">No playlists found</p>
-              </div>
+        <MenuItem
+          icon={<ListPlus size={15} />}
+          label="Add to queue"
+          shortcut="Q"
+          onClick={() => {
+            addTracks([track]);
+            addToQueue(track);
+            notify(`Added "${track.title}" to queue.`, 'success');
+            closeTrackContextMenu();
+          }}
+        />
+        <MenuItem
+          icon={<ListStart size={15} />}
+          label="Play next"
+          onClick={() => {
+            addTracks([track]);
+            playNext(track);
+            notify(`"${track.title}" will play next.`, 'success');
+            closeTrackContextMenu();
+          }}
+        />
+
+        <div className="my-1.5 h-px bg-white/5" />
+
+        {/* Add to playlist */}
+        <div className="mb-1">
+          <p className="px-2 pb-1 pt-0.5 text-[10px] font-semibold uppercase tracking-wider text-zinc-500">
+            Add to playlist
+          </p>
+          <input
+            type="text"
+            value={playlistQuery}
+            onChange={(event) => setPlaylistQuery(event.target.value)}
+            placeholder="Search playlists..."
+            className="mb-1 w-full rounded-lg border border-white/10 bg-white/[0.04] px-2 py-1.5 text-xs text-zinc-200 placeholder-zinc-500 focus:border-white/25 focus:outline-none"
+          />
+          <div className="max-h-32 overflow-y-auto">
+            {filteredPlaylists.length === 0 ? (
+              <p className="px-2 py-2 text-center text-[11px] text-zinc-500">No playlists found</p>
+            ) : (
+              filteredPlaylists.map((playlist) => (
+                <button
+                  key={playlist.id}
+                  type="button"
+                  onClick={() => addToPlaylist(playlist.id, playlist.title)}
+                  className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left transition-colors hover:bg-white/[0.07]"
+                >
+                  <Music2 size={13} className="shrink-0 text-zinc-400" />
+                  <span className="min-w-0 flex-1 truncate">{playlist.title}</span>
+                  <span className="shrink-0 text-[10px] tabular-nums text-zinc-500">
+                    {playlist.trackIds.length}
+                  </span>
+                </button>
+              ))
+            )}
+          </div>
+          {showNewPlaylist ? (
+            <div className="mt-1 flex gap-1">
+              <input
+                autoFocus
+                type="text"
+                value={newPlaylistName}
+                onChange={(event) => setNewPlaylistName(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key === 'Enter') handleCreatePlaylist();
+                }}
+                placeholder="Playlist name"
+                className="min-w-0 flex-1 rounded-lg border border-white/10 bg-white/[0.04] px-2 py-1.5 text-xs text-zinc-200 placeholder-zinc-500 focus:border-white/25 focus:outline-none"
+              />
               <button
                 type="button"
-                className="w-full px-2 py-1.5 text-left text-xs font-medium text-zinc-400 hover:bg-zinc-900/50 transition-colors mt-1"
-                aria-label="New playlist"
+                onClick={handleCreatePlaylist}
+                className="rounded-lg bg-white px-2.5 py-1.5 text-[11px] font-semibold text-black transition-opacity hover:opacity-90"
               >
-                + New playlist
+                Create
               </button>
             </div>
-          </div>
-        ) : (
-          // Mobile: full-width bottom sheet style
-          <div
-            className="mt-1 w-full rounded-xl border border-white/5 bg-black/20 p-2 text-sm"
-          >
-            <p className="text-[10px] font-semibold uppercase tracking-wider text-zinc-500">Add to playlist</p>
-            <input
-              type="text"
-              placeholder="Search playlists..."
-              className="w-full bg-zinc-900/50 border rounded px-2 py-1 text-zinc-300 placeholder-zinc-500 focus:outline-none focus:border-zinc-400 mt-1"
-            />
-            <div className="h-48 overflow-y-auto">
-              <p className="p-2 text-zinc-600 text-center opacity-50">No playlists found</p>
-            </div>
+          ) : (
             <button
               type="button"
-              className="w-full px-2 py-1.5 text-left text-xs font-medium text-zinc-400 hover:bg-zinc-900/50 transition-colors mt-1"
-              aria-label="New playlist"
+              onClick={() => setShowNewPlaylist(true)}
+              className="mt-1 flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-zinc-300 transition-colors hover:bg-white/[0.07]"
             >
-              + New playlist
+              <Plus size={13} /> New playlist
             </button>
-          </div>
-        )}
-      </div>
-
-      {/* 2. Add to queue & Play Next (Q) */}
-      <div className="mb-2">
-        <button
-          type="button"
-          onClick={() => setIsMenuOpen(false)}
-          className="flex items-center gap-2 px-2 py-1 rounded hover:bg-zinc-900/50 transition-colors text-zinc-300 cursor-pointer text-zinc-400"
-          aria-label="Add to queue"
-        >
-          <svg
-            xmlns="http://www.w3.org/2000/svg"
-            className="w-4 h-4"
-            width="16"
-            height="16"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="2"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-          >
-            <path d="M8 7l8 8-8 8" />
-          </svg>
-          <span>Add to queue <kbd className="font-mono text-zinc-400 px-1 py-0.5 rounded bg-zinc-800">Q</kbd></span>
-        </button>
-        <button
-          type="button"
-          onClick={() => setIsMenuOpen(false)}
-          className="flex items-center gap-2 px-2 py-1 rounded hover:bg-zinc-900/50 transition-colors text-zinc-300 cursor-pointer text-zinc-400 mt-1"
-          aria-label="Play Next"
-        >
-          <svg
-            xmlns="http://www.w3.org/2000/svg"
-            className="w-4 h-4"
-            width="16"
-            height="16"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="2"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-          >
-            <path d="M12 5v14M8 12l4 4 4-4" />
-          </svg>
-          <span>Play Next</span>
-        </button>
-      </div>
-
-      {/* 3. Save for Offline & Download Tagged MP3 */}
-      <div className="mb-2">
-        <button
-          type="button"
-          onClick={() => setIsMenuOpen(false)}
-          className="flex items-center gap-2 px-2 py-1 rounded hover:bg-zinc-900/50 transition-colors text-zinc-300 cursor-pointer text-zinc-400"
-          aria-label="Save for Offline"
-        >
-          <svg
-            xmlns="http://www.w3.org/2000/svg"
-            className="w-4 h-4"
-            width="16"
-            height="16"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="2"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-          >
-            <path d="M2 3l6 18" />
-            <path d="M9 3v9m9-9v9" />
-          </svg>
-          <span>Save for Offline</span>
-        </button>
-        <button
-          type="button"
-          onClick={() => setIsMenuOpen(false)}
-          className="flex items-center gap-2 px-2 py-1 rounded hover:bg-zinc-900/50 transition-colors text-zinc-300 cursor-pointer text-zinc-400 mt-1"
-          aria-label="Download MP3"
-        >
-          <svg
-            xmlns="http://www.w3.org/2000/svg"
-            className="w-4 h-4"
-            width="16"
-            height="16"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="2"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-          >
-            <rect x="3" y="11" width="18" height="11" rx="2" ry="2" />
-            <path d="M7 11l8 4L7 15" />
-          </svg>
-          <span>Download Tagged MP3</span>
-        </button>
-      </div>
-
-      {/* Divider */}
-      <div className="h-px bg-white/5 mb-2"></div>
-
-      {/* 5. Go to artist (Alt+A) */}
-      <div className="mb-2 cursor-pointer select-none" onClick={() => {
-        setIsMenuOpen(false);
-        openArtistPage({ name: track.artist });
-      }}>
-        <svg
-          xmlns="http://www.w3.org/2000/svg"
-          className="w-4 h-4 mr-1"
-          width="16"
-          height="16"
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="2"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-        >
-          <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14" />
-          <path d="M22 4L12 14.01l-3-3L12 4l-3 3 3 3" />
-          <path d="y=14" />
-        </svg>
-        <span>Go to artist <kbd className="font-mono text-zinc-400 px-1 py-0.5 rounded bg-zinc-800">Alt+A</kbd></span>
-      </div>
-
-      {/* 6. Go to album (A) */}
-      <div className="mb-2 cursor-pointer select-none" onClick={() => {
-        setIsMenuOpen(false);
-        openAlbumPage({ title: track.album, artist: track.artist });
-      }}>
-        <svg
-          xmlns="http://www.w3.org/2000/svg"
-          className="w-4 h-4 mr-1"
-          width="16"
-          height="16"
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="2"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-        >
-          <rect x="2" y="6" width="20" height="12" rx="2" ry="2" />
-          <path d="M2 12l20-8 2 8L2 20" />
-        </svg>
-        <span>Go to album <kbd className="font-mono text-zinc-400 px-1 py-0.5 rounded bg-zinc-800">A</kbd></span>
-      </div>
-
-      {/* 7. View credits */}
-      <div className="mb-2 cursor-pointer select-none">
-        <svg
-          xmlns="http://www.w3.org/2000/svg"
-          className="w-4 h-4 mr-1"
-          width="16"
-          height="16"
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="2"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-        >
-          <circle cx="9" cy="21" r="1" />
-          <circle cx="20" cy="21" r="1" />
-          <path d="M1 1h4l1 6L5 21l1 2h4l1-6L9 3l1 6h4L5 21l1-2H5l1-6L1 1z" />
-        </svg>
-        <span>View credits</span>
-      </div>
-
-      {/* Divider */}
-      <div className="h-px bg-white/5 mb-2"></div>
-
-      {/* 8. Share ► */}
-      <div className="mb-2">
-        <button
-          type="button"
-          onClick={() => setIsMenuOpen(false)}
-          className="flex items-center gap-2 px-2 py-1 rounded hover:bg-zinc-900/50 transition-colors text-zinc-300 cursor-pointer text-zinc-400"
-          aria-label="Share"
-        >
-          <svg
-            xmlns="http://www.w3.org/2000/svg"
-            className="w-4 h-4"
-            width="16"
-            height="16"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="2"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-          >
-            <circle cx="9" cy="21" r="1" />
-            <circle cx="20" cy="21" r="1" />
-            <path d="M1 1h4l1 6L5 21l1 2h4l1-6L9 3l1 6h4l1-6L23 3l1 6h4l1-6L13 1h4l1-6L9 3l1 6h4L5 21l1-2H5l1-6L1 1z" />
-          </svg>
-          <span>Share ▼</span>
-        </button>
-
-        {/* Flyout submenu: Share */}
-        <div className="mt-1 max-h-80 overflow-y-auto scroll-area rounded-xl border border-white/5 bg-black/20 p-1.5 text-sm">
-          <p className="px-1 pt-0.5 text-[10px] font-semibold uppercase tracking-wider text-zinc-500">
-            Share
-          </p>
-          <div className="space-y-1">
-            <button
-              type="button"
-              className="w-full px-2 py-1.5 text-left text-xs font-medium text-zinc-400 hover:bg-zinc-900/50 transition-colors"
-              aria-label="Share Story Card"
-            >
-              Share Story Card
-            </button>
-            <button
-              type="button"
-              className="w-full px-2 py-1.5 text-left text-xs font-medium text-zinc-400 hover:bg-zinc-900/50 transition-colors"
-              aria-label="Share Lyric Quote"
-            >
-              Share Lyric Quote
-            </button>
-          </div>
+          )}
         </div>
+
+        <div className="my-1.5 h-px bg-white/5" />
+
+        <MenuItem
+          icon={<HardDriveDownload size={15} />}
+          label={cacheBusy ? 'Saving for offline...' : 'Save for offline'}
+          disabled={cacheBusy}
+          onClick={() => {
+            void cache(track).finally(closeTrackContextMenu);
+          }}
+        />
+        <MenuItem
+          icon={<Download size={15} />}
+          label={downloadBusy ? 'Downloading MP3...' : 'Download tagged MP3'}
+          disabled={downloadBusy}
+          onClick={() => {
+            void download(track).finally(closeTrackContextMenu);
+          }}
+        />
+
+        <div className="my-1.5 h-px bg-white/5" />
+
+        <MenuItem
+          icon={<UserRound size={15} />}
+          label="Go to artist"
+          onClick={() => {
+            closeTrackContextMenu();
+            openArtistPage({ name: track.artist });
+          }}
+        />
+        <MenuItem
+          icon={<Disc3 size={15} />}
+          label="Go to album"
+          onClick={() => {
+            closeTrackContextMenu();
+            openAlbumPage({ title: track.album || 'Single', artist: track.artist });
+          }}
+        />
+
+        <div className="my-1.5 h-px bg-white/5" />
+
+        <MenuItem
+          icon={<Share2 size={15} />}
+          label="Copy link"
+          onClick={() => {
+            const link = track.shareUrl || track.audioUrl || '';
+            if (link && navigator.clipboard) {
+              void navigator.clipboard.writeText(link).then(
+                () => notify('Link copied to clipboard.', 'success'),
+                () => notify('Could not copy link.', 'error'),
+              );
+            } else {
+              notify('No share link available for this track.', 'info');
+            }
+            closeTrackContextMenu();
+          }}
+        />
       </div>
-    </div>
+    </>
+  );
+}
+
+function MenuItem({
+  icon,
+  label,
+  shortcut,
+  disabled,
+  onClick,
+}: {
+  icon: ReactNode;
+  label: string;
+  shortcut?: string;
+  disabled?: boolean;
+  onClick: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      role="menuitem"
+      disabled={disabled}
+      onClick={onClick}
+      className="flex w-full items-center gap-2.5 rounded-lg px-2 py-1.5 text-left text-[12px] text-zinc-300 transition-colors hover:bg-white/[0.07] disabled:cursor-not-allowed disabled:opacity-50"
+    >
+      <span className="shrink-0 text-zinc-400">{icon}</span>
+      <span className="min-w-0 flex-1 truncate">{label}</span>
+      {shortcut ? (
+        <kbd className="rounded bg-white/10 px-1.5 py-0.5 font-mono text-[10px] text-zinc-400">
+          {shortcut}
+        </kbd>
+      ) : null}
+    </button>
   );
 }

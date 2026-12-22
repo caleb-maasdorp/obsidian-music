@@ -1,4 +1,5 @@
-import { Heart, Zap } from 'lucide-react';
+import { Heart, MoreHorizontal, Play, Trash2 } from 'lucide-react';
+import { useStore } from '../store';
 import type { Track } from '../types';
 import { cx, formatTime } from '../utils/format';
 import { Cover } from './common';
@@ -18,66 +19,173 @@ export function TrackRow({
   track,
   index,
   selected,
+  showAlbum = true,
+  onRemove,
+  removeLabel = 'Remove',
+  context,
 }: TrackRowProps) {
-const liked = false;
+  const playedTrackId = useStore((state) => state.player.currentTrack?.id);
+  const isPlaying = useStore((state) => state.player.isPlaying);
+  const likedIds = useStore((state) => state.likedIds);
+  const toggleLike = useStore((state) => state.toggleLike);
+  const playTrack = useStore((state) => state.playTrack);
+  const openTrackContextMenu = useStore((state) => state.openTrackContextMenu);
+  const openArtistPage = useStore((state) => state.openArtistPage);
+  const openAlbumPage = useStore((state) => state.openAlbumPage);
 
+  const liked = likedIds.includes(track.id);
+  const isCurrent = playedTrackId === track.id;
   const safeIndex = index !== undefined ? index : 0;
+
+  const handlePlay = () => {
+    playTrack(track, context && context.length > 0 ? context : [track]);
+  };
+
+  const handleContextMenu = (x: number, y: number) => {
+    openTrackContextMenu(track, x, y);
+  };
 
   return (
     <div
-      style={{ display: 'flex', alignItems: 'center' }}
+      role="row"
+      onDoubleClick={handlePlay}
+      onContextMenu={(event) => {
+        event.preventDefault();
+        handleContextMenu(event.clientX, event.clientY);
+      }}
       className={cx(
-        'flex flex-row items-center gap-3 w-full px-3 py-2 rounded-lg hover:bg-white/[0.06] transition-colors duration-150',
-        selected && 'bg-[var(--accent-soft)]',
+        'group flex w-full min-w-0 flex-row items-center gap-3 rounded-lg px-3 py-2 transition-colors duration-150 hover:bg-white/[0.06]',
+        selected && 'bg-white/[0.08]',
       )}
     >
-      {/* Single track index # - no duplicate */}
-      <span
-        className="w-6 text-center text-xs text-zinc-400 shrink-0 tabular-nums"
+      {/* 1. Index / play indicator */}
+      <button
+        type="button"
+        onClick={handlePlay}
+        aria-label={`Play ${track.title}`}
+        title={`Play ${track.title}`}
+        className="relative flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-xs tabular-nums text-zinc-400 transition-colors hover:text-white"
       >
-        {safeIndex + 1}
-      </span>
-
-      {/* Cover art: 40x40 rounded-md */}
-      <Cover
-        src={track.coverArt}
-        alt={track.album || track.title}
-        rounded="rounded-md"
-        className="w-10 h-10 rounded-md shrink-0"
-      />
-
-      {/* Title + clickable Artist (vertically stacked within column) */}
-      <div className="flex flex-col flex-1 min-w-0 pr-3">
-        <p className="text-white font-medium truncate line-clamp-1">{track.title}</p>
-        <p className="text-xs text-zinc-400 hover:underline cursor-pointer truncate line-clamp-1">
-          {track.artist}
-        </p>
-      </div>
-
-      {/* Clickable Album column (md+ only) */}
-      <div className="hidden md:block w-1/4 min-w-0 pr-4 text-sm text-zinc-400 hover:underline truncate">
-        {track.album}
-      </div>
-
-      {/* Right cluster: Heart + Duration + ••• */}
-      <div className="flex items-center gap-3 shrink-0 ml-auto">
-        {/* Heart Like button */}
-        <Heart
-          size={15}
-          fill={liked ? 'currentColor' : 'none'}
+        <span className={cx('group-hover:opacity-0', isCurrent && 'text-emerald-400 opacity-0')}>
+          {safeIndex + 1}
+        </span>
+        <Play
+          size={13}
+          fill="currentColor"
+          className="absolute opacity-0 transition-opacity group-hover:opacity-100"
         />
+        {isCurrent && isPlaying ? (
+          <span className="absolute bottom-0 right-0 h-1.5 w-1.5 rounded-full bg-emerald-400" />
+        ) : null}
+      </button>
 
-        {/* Duration */}
-        <span className="text-xs text-zinc-500">
+      {/* 2. 40x40 cover + title over clickable artist */}
+      <div className="flex min-w-0 flex-1 items-center gap-3">
+        <button
+          type="button"
+          onClick={handlePlay}
+          aria-label={`Play ${track.title}`}
+          className="h-10 w-10 shrink-0 overflow-hidden rounded-md"
+        >
+          <Cover
+            src={track.coverArt}
+            alt={track.album || track.title}
+            rounded="rounded-md"
+            className="h-10 w-10"
+          />
+        </button>
+        <div className="flex min-w-0 flex-1 flex-col">
+          <button
+            type="button"
+            onClick={handlePlay}
+            className={cx(
+              'truncate text-left text-[13.5px] font-medium transition-colors hover:underline',
+              isCurrent ? 'text-emerald-400' : 'text-white',
+            )}
+            title={track.title}
+          >
+            {track.title}
+          </button>
+          <button
+            type="button"
+            onClick={(event) => {
+              event.stopPropagation();
+              openArtistPage({ name: track.artist });
+            }}
+            className="w-fit max-w-full truncate text-left text-xs text-zinc-400 transition-colors hover:text-white hover:underline"
+            title={track.artist}
+          >
+            {track.artist}
+          </button>
+        </div>
+      </div>
+
+      {/* 3. Clickable album (md+) */}
+      {showAlbum ? (
+        <div className="hidden min-w-0 md:block md:w-1/4 md:shrink-0 md:pr-4">
+          <button
+            type="button"
+            onClick={(event) => {
+              event.stopPropagation();
+              openAlbumPage({ title: track.album || 'Single', artist: track.artist });
+            }}
+            className="block w-full truncate text-left text-sm text-zinc-400 transition-colors hover:text-white hover:underline"
+            title={track.album || 'Single'}
+          >
+            {track.album || 'Single'}
+          </button>
+        </div>
+      ) : null}
+
+      {/* 4. Heart + duration + more */}
+      <div className="ml-auto flex shrink-0 items-center gap-2 sm:gap-3">
+        {onRemove ? (
+          <button
+            type="button"
+            title={removeLabel}
+            aria-label={removeLabel}
+            onClick={(event) => {
+              event.stopPropagation();
+              onRemove();
+            }}
+            className="rounded-md p-1 text-zinc-500 opacity-0 transition-colors hover:bg-white/10 hover:text-red-300 group-hover:opacity-100"
+          >
+            <Trash2 size={14} />
+          </button>
+        ) : null}
+        <button
+          type="button"
+          aria-label={liked ? 'Unlike' : 'Like'}
+          title={liked ? 'Remove from Liked Songs' : 'Save to Liked Songs'}
+          onClick={(event) => {
+            event.stopPropagation();
+            toggleLike(track.id);
+          }}
+          className={cx(
+            'rounded-md p-1 transition-colors',
+            liked ? 'text-emerald-400' : 'text-zinc-400 hover:text-white',
+          )}
+        >
+          <Heart size={15} fill={liked ? 'currentColor' : 'none'} />
+        </button>
+
+        <span className="w-9 text-right text-xs tabular-nums text-zinc-500">
           {track.duration > 0 ? formatTime(track.duration) : '--:--'}
         </span>
 
-        {/* More ••• button */}
-        <div
-          className="flex items-center gap-1.5 rounded-full bg-zinc-800 p-0.5 hover:bg-zinc-700 transition-colors"
+        <button
+          type="button"
+          aria-label="More options"
+          title="More options"
+          onClick={(event) => {
+            event.stopPropagation();
+            const rect = event.currentTarget.getBoundingClientRect();
+            handleContextMenu(rect.left, rect.bottom + 4);
+          }}
+          className="rounded-md p-1 text-zinc-400 transition-colors hover:bg-white/10 hover:text-white"
         >
-          <Zap size={13} className="text-zinc-400" />
-        </div>
+          <MoreHorizontal size={16} />
+        </button>
       </div>
     </div>
   );

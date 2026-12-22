@@ -24,6 +24,7 @@ import type { HealthResponse, ThemeId } from '../types';
 import { formatBytes, cx } from '../utils/format';
 import { clearAudioStore, getAudioStats } from '../utils/idb';
 import { SectionCard } from './common';
+import { SyncModal } from './SyncModal';
 
 const THEMES: Array<{ id: ThemeId; name: string; description: string; swatches: string[] }> = [
   {
@@ -62,7 +63,6 @@ export function SettingsView() {
   const [stats, setStats] = useState<{ count: number; bytes: number } | null>(null);
   const [busy, setBusy] = useState(false);
 
-// @ts-ignore - value is read via onClick handlers
   const [showSyncModal, setShowSyncModal] = useState(false);
 
   const refreshHealth = useCallback(async () => {
@@ -436,6 +436,8 @@ export function SettingsView() {
           </div>
         </SectionCard>
       </div>
+
+      <SyncModal isOpen={showSyncModal} setIsOpen={setShowSyncModal} />
     </div>
   );
 }

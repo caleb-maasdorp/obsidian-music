@@ -1,8 +1,6 @@
 import {
   ListMusic,
   Menu,
-  // @ts-ignore - Mic2 is used in JSX but flagged erroneously
-  Mic2,
   Settings,
   SlidersHorizontal,
   QrCode,
