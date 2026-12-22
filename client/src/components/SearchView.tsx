@@ -158,6 +158,8 @@ export function SearchView() {
 
   const requestRef = useRef(0);
   const mobileMenuRef = useRef<HTMLDivElement | null>(null);
+  const runSearchRef = useRef<((q: string, tab: Tab, sources: SourceFilter[]) => Promise<void>) | null>(null);
+  const sourcesRef = useRef(sources);
 
   useEffect(() => {
     if (!openMenuId) return;
@@ -284,6 +286,27 @@ export function SearchView() {
     }
     // Only run once for the initial search handoff.
     // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Keep the ref always pointing at the latest runSearch for event-driven handoffs.
+  useEffect(() => {
+    runSearchRef.current = runSearch;
+  });
+
+  // Live handoff from the TopBar autocomplete while SearchView is already mounted.
+  useEffect(() => {
+    const handler = (event: Event) => {
+      const detail = (event as CustomEvent<{ query?: string; tab?: Tab }>).detail;
+      const nextQuery = detail?.query?.trim();
+      if (!nextQuery) return;
+      const nextTab: Tab = detail?.tab ?? 'tracks';
+      setQuery(nextQuery);
+      setSubmitted(nextQuery);
+      setTab(nextTab);
+      void runSearchRef.current?.(nextQuery, nextTab, Array.from(sourcesRef.current));
+    };
+    window.addEventListener('obsidian:topbar-search', handler);
+    return () => window.removeEventListener('obsidian:topbar-search', handler);
   }, []);
 
   const handleSubmit = (event: FormEvent) => {
