@@ -1,8 +1,9 @@
-import { useCallback, useMemo, useRef, useState, type DragEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent } from 'react';
 import {
   Activity,
   ArrowDownUp,
   Check,
+  ChevronDown,
   Disc3,
   FileAudio,
   FolderOpen,
@@ -152,8 +153,22 @@ export function LibraryView() {
   const [importing, setImporting] = useState<{ done: number; total: number; current: string } | null>(null);
   const [playingAlbumId, setPlayingAlbumId] = useState<string | null>(null);
   const [dragging, setDragging] = useState(false);
+  const [sortOpen, setSortOpen] = useState(false);
   const dragDepth = useRef(0);
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const sortDropdownRef = useRef<HTMLDivElement | null>(null);
+
+  // Close the sort dropdown when clicking outside of it
+  useEffect(() => {
+    if (!sortOpen) return;
+    const handler = (event: MouseEvent) => {
+      if (sortDropdownRef.current && !sortDropdownRef.current.contains(event.target as Node)) {
+        setSortOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handler);
+    return () => document.removeEventListener('mousedown', handler);
+  }, [sortOpen]);
 
   const offlineCount = useMemo(
     () => library.filter((track) => track.source === 'local-device' || track.offline).length,
@@ -452,19 +467,45 @@ export function LibraryView() {
               </div>
               {filter !== 'albums' ? (
                 <div className="flex min-w-0 flex-wrap items-center gap-2">
-                  <ArrowDownUp size={15} className="flex-shrink-0 text-[var(--text-faint)]" />
-                  <select
-                    value={sort}
-                    onChange={(event) => setSort(event.target.value as SortKey)}
-                    className="input py-2.5"
-                    aria-label="Sort library"
-                  >
-                    {(Object.keys(SORT_LABELS) as SortKey[]).map((key) => (
-                      <option key={key} value={key}>
-                        {SORT_LABELS[key]}
-                      </option>
-                    ))}
-                  </select>
+                  <div className="relative" ref={sortDropdownRef}>
+                    <button
+                      type="button"
+                      onClick={() => setSortOpen((open) => !open)}
+                      className="input py-2.5 flex items-center gap-1.5 text-xs font-semibold text-[var(--text)] cursor-pointer"
+                      aria-label="Sort library"
+                    >
+                      <ArrowDownUp size={15} className="flex-shrink-0 text-[var(--text-faint)]" />
+                      {SORT_LABELS[sort]}
+                      <ChevronDown size={14} className={cx('transition-transform', sortOpen && 'rotate-180')} />
+                    </button>
+                    {sortOpen ? (
+                      <div className="absolute right-0 top-full mt-1 z-50 min-w-[10rem] bg-zinc-900/95 backdrop-blur-2xl border border-white/10 rounded-xl shadow-2xl p-1.5">
+                        {(Object.keys(SORT_LABELS) as SortKey[]).map((key) => (
+                          <button
+                            key={key}
+                            type="button"
+                            className={cx(
+                              'flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-xs font-semibold transition-colors',
+                              sort === key
+                                ? 'bg-white/10 text-white'
+                                : 'text-[var(--text)] hover:bg-white/5',
+                            )}
+                            onClick={() => {
+                              setSort(key);
+                              setSortOpen(false);
+                            }}
+                          >
+                            {sort === key ? (
+                              <Check size={14} className="flex-shrink-0 text-[var(--accent)]" />
+                            ) : (
+                              <span className="w-3.5 flex-shrink-0" />
+                            )}
+                            {SORT_LABELS[key]}
+                          </button>
+                        ))}
+                      </div>
+                    ) : null}
+                  </div>
                 </div>
               ) : null}
             </div>

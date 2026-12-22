@@ -48,24 +48,6 @@ const SOURCE_FILTERS: Array<{ id: SourceFilter; label: string }> = [
 const menuItemClass =
   'flex w-full items-center gap-2 rounded-xl px-2.5 py-2 text-left text-xs font-semibold text-[var(--text)] transition-colors hover:bg-white/10 disabled:opacity-40 disabled:cursor-not-allowed';
 
-const MOODS: Array<{ id: string; label: string; emoji: string }> = [
-  { id: 'chill', label: 'Chill', emoji: '☁️' },
-  { id: 'energetic', label: 'Energetic', emoji: '⚡' },
-  { id: 'melancholy', label: 'Melancholy', emoji: '🌧️' },
-  { id: 'uplifting', label: 'Uplifting', emoji: '🌞' },
-  { id: 'lo-fi', label: 'Lo‑Fi', emoji: '🎧' },
-  { id: 'bass', label: 'Bass', emoji: '🔊' },
-];
-
-const SUBGENRES: Array<{ id: string; label: string }> = [
-  { id: 'underground-rap', label: 'Underground Rap' },
-  { id: 'phonk', label: 'Phonk' },
-  { id: 'pluggnb', label: 'PluggnB' },
-  { id: 'indie-rock', label: 'Indie Rock' },
-  { id: 'alternative-rnb', label: 'Alt R&B' },
-  { id: 'hip-hop', label: 'Hip-Hop' },
-];
-
 interface ServerTrack {
   id?: string;
   title?: string;
@@ -187,27 +169,62 @@ export function SearchView() {
   const openAlbumPage = useStore((state) => state.openAlbumPage);
   const openTrackContextMenu = useStore((state) => state.openTrackContextMenu);
   const notify = useStore((state) => state.notify);
+  const library = useStore((state) => state.library);
+  const stats = useStore((state) => state.stats);
   const { busyId: downloadBusyId, download } = useDownloadTrack();
   const { busyId: cacheBusyId, cache } = useOfflineCacheTrack();
 
   const selectedSources = useMemo(() => Array.from(sources), [sources]);
 
-  // Seeds + followed artists used for adaptive "Because You Listen To" shelves.
-  const tasteSeeds = useMemo(() => {
-    const fromSeeds = taste.seeds.slice(0, 3);
-    const fromFollowed = taste.followedArtists.slice(0, 3);
-    // Preserve order: seeds first, then followed, dedup by lowercase
-    const seen = new Set<string>();
-    const out: string[] = [];
-    for (const name of [...fromSeeds, ...fromFollowed]) {
-      const key = name.toLowerCase();
-      if (!seen.has(key)) {
-        seen.add(key);
-        out.push(name);
+  const dynamicChips = useMemo(() => {
+    // --- Artist chips: scored from followed artists + Spotify seeds + library + listening stats ---
+    const artistScore = new Map<string, { name: string; score: number }>();
+    const addArtist = (name: string, weight: number) => {
+      const trimmed = name?.trim();
+      if (!trimmed || trimmed.length < 2) return;
+      const key = trimmed.toLowerCase();
+      const existing = artistScore.get(key);
+      if (existing) {
+        existing.score += weight;
+      } else {
+        artistScore.set(key, { name: trimmed, score: weight });
       }
-    }
-    return out;
-  }, [taste.seeds, taste.followedArtists]);
+    };
+    taste.followedArtists.forEach((a) => addArtist(a, 3));
+    taste.seeds.forEach((s) => addArtist(s, 2));
+    taste.spotifyEntries.slice(0, 20).forEach((e) => addArtist(e.artist, 1));
+    library.slice(0, 50).forEach((t) => addArtist(t.artist, 1));
+    Object.entries(stats.artists).forEach(([name, stat]) => {
+      if (stat.plays > 0) addArtist(name, 1);
+    });
+    const topArtists = [...artistScore.values()]
+      .sort((a, b) => b.score - a.score)
+      .slice(0, 8)
+      .map((v) => v.name);
+
+    // --- Vibe/chip genres: scored from library genres + listening stats genres ---
+    const genreScore = new Map<string, { name: string; score: number }>();
+    const addGenre = (genre: string | undefined, weight: number) => {
+      const trimmed = genre?.trim();
+      if (!trimmed || trimmed.length < 2) return;
+      const key = trimmed.toLowerCase();
+      const existing = genreScore.get(key);
+      if (existing) {
+        existing.score += weight;
+      } else {
+        genreScore.set(key, { name: trimmed, score: weight });
+      }
+    };
+    library.slice(0, 50).forEach((t) => addGenre(t.genre, 1));
+    Object.values(stats.tracks).forEach((s) => addGenre(s.genre, 1));
+    const topGenres = [...genreScore.values()]
+      .filter((v) => v.score > 0)
+      .sort((a, b) => b.score - a.score)
+      .slice(0, 6)
+      .map((v) => v.name);
+
+    return { topArtists, topGenres };
+  }, [taste.followedArtists, taste.seeds, taste.spotifyEntries, library, stats]);
 
   const runSearch = async (nextQuery: string, nextTab: Tab, nextSources: SourceFilter[]) => {
     const trimmed = nextQuery.trim();
@@ -509,53 +526,70 @@ export function SearchView() {
       {!submitted && !loading && !error ? (
         <>
           {/* ===== Because You Listen To ===== */}
-          {taste.seeds.length > 0 || taste.followedArtists.length > 0 ? (
+          {dynamicChips.topArtists.length > 0 ? (
             <div className="mb-5 flex flex-wrap items-center gap-2 min-w-0">
               <span className="text-xs font-medium text-[var(--text-faint)]">Because You Listen To</span>
-              {tasteSeeds.map((artistName) => {
+              {dynamicChips.topArtists.map((artistName) => {
+                const active = submitted.toLowerCase() === artistName.toLowerCase();
                 const following = isFollowing(artistName);
                 return (
-                  <div
+                  <button
                     key={artistName}
-                    className="flex items-center gap-1.5 rounded-xl px-2.5 py-1.5 text-xs font-semibold transition-colors hover:bg-[var(--surface-3)]"
-                    style={following ? { backgroundColor: 'var(--accent-soft)' } : {}}
+                    type="button"
+                    className={cx(
+                      'flex items-center gap-1.5 rounded-xl px-2.5 py-1.5 text-xs font-semibold transition-colors',
+                      active ? 'bg-[var(--accent-soft)] text-[var(--accent)]' : 'hover:bg-[var(--surface-3)]',
+                    )}
+                    style={following && !active ? { backgroundColor: 'var(--accent-soft)', color: 'var(--accent)' } : undefined}
+                    onClick={() => {
+                      if (active) {
+                        setQuery('');
+                        setSubmitted('');
+                        setTracks([]);
+                        setTotal(0);
+                        setError(null);
+                      } else {
+                        runSuggestion(artistName);
+                      }
+                    }}
                   >
-                    {following ? (
-                      <Check size={12} className="text-[var(--accent)]" />
-                    ) : null}
+                    {active || following ? <Check size={12} /> : null}
                     <span>{artistName}</span>
-                  </div>
+                  </button>
                 );
               })}
             </div>
           ) : null}
 
           {/* ===== Mood & Subgenre Tiles ===== */}
-          <div className="mb-5 flex flex-wrap items-center gap-2 min-w-0">
-            <span className="text-xs font-medium text-[var(--text-faint)]">Mood:</span>
-            {MOODS.map((mood) => (
-              <button
-                key={mood.id}
-                type="button"
-                className="chip"
-                onClick={() => runSuggestion(mood.id)}
-              >
-                {mood.emoji} {mood.label}
-              </button>
-            ))}
-            <span className="text-xs text-[var(--text-faint)]">/</span>
-            <span className="text-xs font-medium text-[var(--text-faint)]">Subgenre:</span>
-            {SUBGENRES.map((subgenre) => (
-              <button
-                key={subgenre.id}
-                type="button"
-                className="chip"
-                onClick={() => runSuggestion(subgenre.id)}
-              >
-                {subgenre.label}
-              </button>
-            ))}
-          </div>
+          {dynamicChips.topGenres.length > 0 ? (
+            <div className="mb-5 flex flex-wrap items-center gap-2 min-w-0">
+              <span className="text-xs font-medium text-[var(--text-faint)]">Your Vibe:</span>
+              {dynamicChips.topGenres.map((genre) => {
+                const active = submitted.toLowerCase() === genre.toLowerCase();
+                return (
+                  <button
+                    key={genre}
+                    type="button"
+                    className={cx('chip', active && 'active')}
+                    onClick={() => {
+                      if (active) {
+                        setQuery('');
+                        setSubmitted('');
+                        setTracks([]);
+                        setTotal(0);
+                        setError(null);
+                      } else {
+                        runSuggestion(genre);
+                      }
+                    }}
+                  >
+                    {genre}
+                  </button>
+                );
+              })}
+            </div>
+          ) : null}
         </>
       ) : null}
 

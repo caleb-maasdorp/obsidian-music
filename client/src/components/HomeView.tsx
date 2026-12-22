@@ -1,4 +1,5 @@
 ﻿import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
+import { createPortal } from 'react-dom';
 import {
   Activity,
   Bell,
@@ -1008,33 +1009,34 @@ export function HomeView() {
       ) : null}
 
       {/* ===== What's New Modal ===== */}
-      {showNewReleases ? (
-        <div
-          className="fixed inset-0 z-[90] flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"
-          onClick={() => setShowNewReleases(false)}
-        >
-          <div
-            role="dialog"
-            aria-modal="true"
-            aria-label="What's New"
-            onClick={(event) => event.stopPropagation()}
-            className="flex max-h-[80vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-white/10 bg-[#111114] shadow-2xl"
-          >
-            <div className="flex items-center justify-between gap-3 border-b border-white/[0.08] px-5 py-4">
-              <div>
-                <h2 className="text-lg font-bold">What's New</h2>
-                <p className="text-xs text-zinc-500">Fresh albums and SoundCloud drops from your taste.</p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setShowNewReleases(false)}
-                aria-label="Close What's New"
-                className="rounded-lg p-1.5 text-zinc-400 transition-colors hover:bg-white/10 hover:text-white"
+      {showNewReleases
+        ? createPortal(
+            <div
+              className="fixed inset-0 z-[90] flex items-center justify-center bg-black/75 p-4 backdrop-blur-md"
+              onClick={() => setShowNewReleases(false)}
+            >
+              <div
+                role="dialog"
+                aria-modal="true"
+                aria-label="What's New"
+                onClick={(event) => event.stopPropagation()}
+                className="flex max-h-[85vh] w-full max-w-2xl flex-col overflow-y-auto rounded-2xl border border-white/10 bg-[#111114] shadow-2xl"
               >
-                <X size={18} />
-              </button>
-            </div>
-            <div className="grid gap-5 overflow-y-auto p-5 sm:grid-cols-2">
+                <div className="flex items-center justify-between gap-3 border-b border-white/[0.08] px-5 py-4">
+                  <div>
+                    <h2 className="text-lg font-bold">What's New</h2>
+                    <p className="text-xs text-zinc-500">Fresh albums and SoundCloud drops from your taste.</p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setShowNewReleases(false)}
+                    aria-label="Close What's New"
+                    className="rounded-lg p-1.5 text-zinc-400 transition-colors hover:bg-white/10 hover:text-white"
+                  >
+                    <X size={18} />
+                  </button>
+                </div>
+                <div className="grid gap-5 overflow-y-auto p-5 sm:grid-cols-2">
               <section>
                 <h3 className="mb-3 flex items-center gap-2 text-sm font-bold">
                   <Disc3 size={15} className="text-emerald-400" /> New Albums
@@ -1097,8 +1099,10 @@ export function HomeView() {
               </section>
             </div>
           </div>
-        </div>
-      ) : null}
+        </div>,
+        document.body,
+      )
+        : null}
     </div>
   );
 }

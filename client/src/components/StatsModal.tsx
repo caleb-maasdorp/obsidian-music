@@ -1,3 +1,4 @@
+import { createPortal } from 'react-dom';
 import { useEffect, useMemo } from 'react';
 import { Activity, Clock, Disc3, Headphones, ListPlus, Music2, Play, X } from 'lucide-react';
 import { useStore } from '../store';
@@ -100,7 +101,7 @@ export function StatsModal({ open, onClose }: { open: boolean; onClose: () => vo
 
   if (!open) return null;
 
-  return (
+  return createPortal(
     <div
       className="fixed inset-0 z-[70] flex items-end justify-center bg-black/65 p-0 backdrop-blur-sm sm:items-center sm:p-4"
       role="dialog"
@@ -235,6 +236,7 @@ export function StatsModal({ open, onClose }: { open: boolean; onClose: () => vo
           </button>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }
