@@ -167,6 +167,10 @@ export interface CatalogTrack {
   artworkFull?: string;
   previewUrl?: string;
   shareUrl?: string;
+  /** Direct stream hints for fallback SoundCloud / Audiomack tracklists. */
+  source?: string;
+  sourceId?: string;
+  audioUrl?: string;
 }
 
 export interface ArtistProfile {

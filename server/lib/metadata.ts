@@ -205,7 +205,7 @@ function trackToEnrichment(match: ItunesTrack): EnrichedTrackMetadata {
 }
 
 const metadataCache = new Map<string, { value: EnrichedTrackMetadata | null; at: number }>();
-const CACHE_TTL_MS = 6 * 60 * 60 * 1000;
+const CACHE_TTL_MS = 30 * 60 * 1000;
 const NEGATIVE_CACHE_TTL_MS = 10 * 60 * 1000;
 const LOOKUP_TIMEOUT_MS = 4000;
 
@@ -240,7 +240,7 @@ async function lookupItunes(artist: string, title: string, album: string): Promi
 }
 
 /**
- * Resolves official Apple Music metadata for a track with a 6h in-memory
+ * Resolves official Apple Music metadata for a track with a 30m in-memory
  * cache (including negative matches). Returns null when no confident match
  * exists or the upstream lookup fails.
  */

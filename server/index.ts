@@ -953,6 +953,308 @@ app.get('/api/discover/artist-albums', async (req: Request, res: Response) => {
 
 // ===== Artist + Album detail pages (Apple Music metadata, 1000x1000 artwork) =====
 
+/** Optional direct-stream hints attached to fallback catalog tracks. */
+interface StreamHintFields {
+  source?: string;
+  sourceId?: string;
+  audioUrl?: string;
+}
+
+type FallbackCatalogTrack = ItunesTrack & StreamHintFields;
+
+interface FallbackAlbumPayload {
+  album: ItunesAlbum & { kind?: 'Single' | 'EP' | 'Album' };
+  tracks: FallbackCatalogTrack[];
+}
+
+function numericEntityId(value: string, fallbackSeed: string): number {
+  const parsed = Number(String(value || '').replace(/[^0-9]/g, ''));
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : hashString(fallbackSeed) || 1;
+}
+
+/** Converts a resolved SoundCloud / Audiomack track into the catalog track shape. */
+function clientTrackToCatalogTrack(
+  track: ClientTrack,
+  album: Pick<ItunesAlbum, 'id' | 'title' | 'artist' | 'coverArt' | 'genre' | 'year'>,
+  index: number,
+): FallbackCatalogTrack {
+  const cover = track.coverArt || track.artworkUrl || album.coverArt || '';
+  const sourceId = track.sourceId || String(track.id || '').replace(/^[^:]+:/, '');
+  const streamUrl = track.audioUrl || track.streamUrl || '';
+  return {
+    trackId: numericEntityId(sourceId, `${album.id}-${index}-${track.title}`),
+    title: track.title || 'Untitled',
+    artist: track.artist || album.artist || 'Unknown Artist',
+    album: album.title || track.album || 'Single',
+    year: album.year,
+    trackTimeMillis: track.duration && track.duration > 0 ? Math.round(track.duration * 1000) : 0,
+    genre: track.genre || album.genre || undefined,
+    trackNumber: index + 1,
+    artworkUrl100: cover,
+    artworkFull: cover,
+    shareUrl: track.shareUrl,
+    source: track.source,
+    sourceId,
+    audioUrl: streamUrl,
+  };
+}
+
+/** Maps a SoundCloud playlist / Audiomack album search hit into an iTunes-like album row. */
+function communityPlaylistToAlbum(candidate: CommunityPlaylist): ItunesAlbum & { kind?: 'Single' | 'EP' | 'Album' } {
+  const id = numericEntityId(candidate.id, `${candidate.title}|${candidate.creator}`);
+  const trackCount = Math.max(0, Number(candidate.trackCount) || 0);
+  return {
+    id,
+    title: candidate.title || 'Unknown Album',
+    artist: candidate.creator || 'Unknown Artist',
+    genre: candidate.genre || '',
+    trackCount,
+    coverArt: candidate.coverArt || '',
+    shareUrl: candidate.shareUrl || '',
+    kind: trackCount > 0 ? releaseKind(trackCount) : undefined,
+  };
+}
+
+function buildAlbumFallbackPayload(
+  base: { id?: number; title: string; artist: string; genre?: string; coverArt?: string; shareUrl?: string },
+  tracks: ClientTrack[],
+): FallbackAlbumPayload {
+  const playable = tracks.filter((track) => Boolean(track && (track.audioUrl || track.streamUrl)));
+  const first = playable[0];
+  const title = base.title || first?.album || 'Unknown Album';
+  const artist = base.artist || first?.artist || 'Unknown Artist';
+  const coverArt = base.coverArt || first?.coverArt || first?.artworkUrl || '';
+  const album: ItunesAlbum & { kind?: 'Single' | 'EP' | 'Album' } = {
+    id: base.id ?? numericEntityId('', `${title}|${artist}`),
+    title,
+    artist,
+    genre: base.genre || first?.genre || '',
+    trackCount: playable.length,
+    coverArt,
+    shareUrl: base.shareUrl || first?.shareUrl || '',
+    kind: playable.length > 0 ? releaseKind(playable.length) : undefined,
+  };
+  return {
+    album,
+    tracks: playable.slice(0, 50).map((track, index) => clientTrackToCatalogTrack(track, album, index)),
+  };
+}
+
+/**
+ * Resolves an album/playlist tracklist from SoundCloud playlists/albums and
+ * Audiomack albums (with a track-search fallback). Used when the album id is a
+ * SoundCloud / Audiomack collection or Apple's iTunes API fails (HTTP 403).
+ */
+async function resolveAlbumFallback(params: {
+  rawId: string;
+  artist: string;
+  title: string;
+  override: string;
+}): Promise<FallbackAlbumPayload | null> {
+  const rawId = params.rawId.trim();
+  const artist = params.artist.trim();
+  const title = params.title.trim();
+  const override = params.override;
+
+  // Explicitly prefixed SoundCloud / Audiomack collection id: fetch it directly.
+  const prefixed = /^(soundcloud|audiomack):([0-9]+)$/i.exec(rawId);
+  if (prefixed) {
+    const source = prefixed[1].toLowerCase();
+    const id = prefixed[2];
+    try {
+      const tracks =
+        source === 'audiomack'
+          ? await withTimeout(getAudiomackPlaylistTracks(id), 12000, [] as ClientTrack[])
+          : await withTimeout(getSoundCloudPlaylistTracks(id, override), 12000, [] as ClientTrack[]);
+      if (tracks.length > 0) {
+        return buildAlbumFallbackPayload(
+          {
+            id: numericEntityId(id, `${source}:${id}`),
+            title,
+            artist,
+            coverArt: tracks.find((track) => track.coverArt)?.coverArt || '',
+            shareUrl: '',
+          },
+          tracks,
+        );
+      }
+    } catch (error) {
+      console.warn('[discover] direct collection fetch failed:', errorMessage(error));
+    }
+  }
+
+  const query = [title, artist].filter(Boolean).join(' ').trim() || rawId;
+  const candidates: CommunityPlaylist[] = [];
+  if (query) {
+    const [scPlaylists, amAlbums, amPlaylists] = await Promise.all([
+      searchSoundCloudPlaylists(query, 6, override).catch(() => [] as CommunityPlaylist[]),
+      searchAudiomackAlbums(query, 6).catch(() => [] as CommunityPlaylist[]),
+      searchAudiomackPlaylists(query, 6).catch(() => [] as CommunityPlaylist[]),
+    ]);
+    candidates.push(...scPlaylists, ...amAlbums, ...amPlaylists);
+  }
+
+  // Rank SoundCloud playlists + Audiomack albums by title/artist relevance, then
+  // fetch the top few collections in parallel and take the best non-empty one.
+  const seenCollections = new Set<string>();
+  const ranked = candidates
+    .filter((candidate) => {
+      if (!candidate?.id || seenCollections.has(candidate.id)) return false;
+      seenCollections.add(candidate.id);
+      return true;
+    })
+    .map((candidate, index) => ({
+      candidate,
+      score: scoreAlbumMatch(query, candidate.title, candidate.creator),
+      index,
+    }))
+    .sort((a, b) => b.score - a.score || a.index - b.index)
+    .slice(0, 4);
+
+  if (ranked.length > 0) {
+    const fetched = await Promise.all(
+      ranked.map(async ({ candidate }) => {
+        try {
+          const tracks =
+            candidate.source === 'audiomack'
+              ? await withTimeout(getAudiomackPlaylistTracks(candidate.id), 12000, [] as ClientTrack[])
+              : await withTimeout(getSoundCloudPlaylistTracks(candidate.id, override), 12000, [] as ClientTrack[]);
+          return { candidate, tracks };
+        } catch {
+          return { candidate, tracks: [] as ClientTrack[] };
+        }
+      }),
+    );
+    const best = fetched.find((item) => item.tracks.some((track) => Boolean(track.audioUrl || track.streamUrl)));
+    if (best) {
+      const albumRow = communityPlaylistToAlbum(best.candidate);
+      return buildAlbumFallbackPayload(
+        {
+          id: albumRow.id,
+          title: title || albumRow.title,
+          artist: artist || albumRow.artist,
+          genre: albumRow.genre,
+          coverArt: albumRow.coverArt,
+          shareUrl: albumRow.shareUrl,
+        },
+        best.tracks,
+      );
+    }
+  }
+
+  // Final fallback: resolve playable SoundCloud / Audiomack tracks by album query
+  // (then by artist alone) so the album page still opens with a tracklist.
+  const queries = Array.from(new Set([query, artist].filter(Boolean)));
+  const tracks: ClientTrack[] = [];
+  const seenTracks = new Set<string>();
+  for (const searchQuery of queries) {
+    const [sc, am] = await Promise.allSettled([
+      searchSoundCloud(searchQuery, 1, 10, override),
+      searchAudiomack(searchQuery, 1, 10),
+    ]);
+    const batches: ClientTrack[][] = [];
+    if (sc.status === 'fulfilled') batches.push(sc.value.tracks);
+    if (am.status === 'fulfilled') batches.push(am.value.tracks);
+    const maxLen = Math.max(0, ...batches.map((batch) => batch.length));
+    for (let index = 0; index < maxLen && tracks.length < 12; index += 1) {
+      for (const batch of batches) {
+        const track = batch[index];
+        if (!track || !(track.audioUrl || track.streamUrl)) continue;
+        const key = track.id || `${track.source}:${track.sourceId}`;
+        if (seenTracks.has(key)) continue;
+        seenTracks.add(key);
+        tracks.push(track);
+        if (tracks.length >= 12) break;
+      }
+    }
+    if (tracks.length > 0) break;
+  }
+
+  if (tracks.length > 0) {
+    return buildAlbumFallbackPayload({ title, artist }, tracks);
+  }
+  if (title || artist) {
+    return buildAlbumFallbackPayload({ title, artist }, []);
+  }
+  return null;
+}
+
+/**
+ * SoundCloud / Audiomack fallback for artist profiles when Apple's iTunes API
+ * is unavailable (e.g. HTTP 403) or has no catalog entries for the artist.
+ */
+async function resolveArtistFallback(params: {
+  name: string;
+  override: string;
+}): Promise<{
+  topSongs: FallbackCatalogTrack[];
+  albums: ItunesAlbum[];
+  avatar: string;
+}> {
+  const name = params.name.trim();
+  const override = params.override;
+  if (!name) return { topSongs: [], albums: [], avatar: '' };
+
+  const [scResult, amResult, scPlaylists, amAlbums] = await Promise.all([
+    withTimeout(searchSoundCloud(name, 1, 12, override).catch(() => ({ tracks: [] as ClientTrack[] })), 9000, {
+      tracks: [] as ClientTrack[],
+    }),
+    withTimeout(searchAudiomack(name, 1, 12).catch(() => ({ tracks: [] as ClientTrack[] })), 9000, {
+      tracks: [] as ClientTrack[],
+    }),
+    searchSoundCloudPlaylists(name, 6, override).catch(() => [] as CommunityPlaylist[]),
+    searchAudiomackAlbums(name, 6).catch(() => [] as CommunityPlaylist[]),
+  ]);
+
+  const mergedTracks: ClientTrack[] = [];
+  const seenTracks = new Set<string>();
+  const batches = [scResult.tracks, amResult.tracks];
+  const maxLen = Math.max(0, ...batches.map((batch) => batch.length));
+  for (let index = 0; index < maxLen && mergedTracks.length < 12; index += 1) {
+    for (const batch of batches) {
+      const track = batch[index];
+      if (!track || !(track.audioUrl || track.streamUrl)) continue;
+      const key = track.id || `${track.source}:${track.sourceId}`;
+      if (seenTracks.has(key)) continue;
+      seenTracks.add(key);
+      mergedTracks.push(track);
+      if (mergedTracks.length >= 12) break;
+    }
+  }
+
+  const topSongs: FallbackCatalogTrack[] = mergedTracks.map((track, index) =>
+    clientTrackToCatalogTrack(
+      track,
+      {
+        id: 0,
+        title: track.album || 'Single',
+        artist: name,
+        coverArt: track.coverArt || '',
+        genre: track.genre || '',
+      },
+      index,
+    ),
+  );
+
+  const albums: ItunesAlbum[] = [];
+  const seenAlbums = new Set<string>();
+  for (const candidate of [...scPlaylists, ...amAlbums]) {
+    const key = `${normalizeText(candidate.title)}|${normalizeText(candidate.creator)}`;
+    if (!key || seenAlbums.has(key)) continue;
+    seenAlbums.add(key);
+    albums.push(communityPlaylistToAlbum(candidate));
+    if (albums.length >= 12) break;
+  }
+
+  const avatar =
+    mergedTracks.find((track) => Boolean(track.artistAvatar))?.artistAvatar ||
+    scPlaylists.find((playlist) => Boolean(playlist.coverArt))?.coverArt ||
+    mergedTracks.find((track) => Boolean(track.coverArt))?.coverArt ||
+    '';
+
+  return { topSongs, albums, avatar };
+}
+
 app.get('/api/discover/artist', async (req: Request, res: Response) => {
   const rawId = queryString(req.query.id);
   const name = queryString(req.query.name) || queryString(req.query.artist);
@@ -962,12 +1264,21 @@ app.get('/api/discover/artist', async (req: Request, res: Response) => {
     return;
   }
   try {
+    const override = soundCloudOverride(req);
     let artist: ItunesArtist | null = null;
+    let itunesIdentity = false;
     if (parsedId && Number.isFinite(parsedId)) {
-      artist = await itunesArtistById(parsedId).catch(() => null);
+      artist = await itunesArtistById(parsedId).catch((error) => {
+        console.warn('[discover] iTunes artist lookup failed:', errorMessage(error));
+        return null;
+      });
+      if (artist) itunesIdentity = true;
     }
     if (!artist && name) {
-      const matches = await itunesSearchArtists(name, 5);
+      const matches = await itunesSearchArtists(name, 5).catch((error) => {
+        console.warn('[discover] iTunes artist search failed:', errorMessage(error));
+        return [] as ItunesArtist[];
+      });
       const wanted = normalizeText(name);
       artist =
         matches.find((item) => {
@@ -976,24 +1287,48 @@ app.get('/api/discover/artist', async (req: Request, res: Response) => {
         }) ??
         matches[0] ??
         null;
+      if (artist) itunesIdentity = true;
     }
-    if (!artist && parsedId && Number.isFinite(parsedId)) {
-      const genre = '';
-      artist = { id: parsedId, name: name || `Artist ${parsedId}`, genre, coverArt: '', shareUrl: '' };
+    if (!artist && (name || (parsedId && Number.isFinite(parsedId)))) {
+      const fallbackName = name || `Artist ${parsedId}`;
+      const fallbackId = parsedId && Number.isFinite(parsedId) ? parsedId : hashString(fallbackName) || 1;
+      artist = { id: fallbackId, name: fallbackName, genre: '', coverArt: '', shareUrl: '' };
     }
     if (!artist) {
       res.status(404).json({ error: 'Artist not found' });
       return;
     }
 
-    const override = soundCloudOverride(req);
-    const [topSongs, albumById, relatedRaw] = await Promise.all([
-      itunesArtistTopTracks(artist.id, artist.name, 10).catch(() => [] as ItunesTrack[]),
-      itunesArtistAlbumsById(artist.id, 12).catch(() => [] as ItunesAlbum[]),
-      itunesRelatedArtists(artist.name, artist.genre, 6).catch(() => [] as ItunesArtist[]),
-    ]);
-    const albums = albumById.length > 0 ? albumById : await itunesArtistAlbums(artist.name, 12).catch(() => [] as ItunesAlbum[]);
-    const coverCandidate = artist.coverArt || albums[0]?.coverArt || topSongs[0]?.artworkFull || '';
+    let topSongs: FallbackCatalogTrack[] = [];
+    let albums: ItunesAlbum[] = [];
+    let relatedRaw: ItunesArtist[] = [];
+    let fallbackAvatar = '';
+    if (itunesIdentity) {
+      const [topSongsItunes, albumById, relatedItunes] = await Promise.all([
+        itunesArtistTopTracks(artist.id, artist.name, 10).catch(() => [] as ItunesTrack[]),
+        itunesArtistAlbumsById(artist.id, 12).catch(() => [] as ItunesAlbum[]),
+        itunesRelatedArtists(artist.name, artist.genre, 6).catch(() => [] as ItunesArtist[]),
+      ]);
+      topSongs = topSongsItunes;
+      albums = albumById.length > 0 ? albumById : await itunesArtistAlbums(artist.name, 12).catch(() => [] as ItunesAlbum[]);
+      relatedRaw = relatedItunes;
+    }
+    if (topSongs.length === 0 || albums.length === 0) {
+      const fallback = await withTimeout(
+        resolveArtistFallback({ name: artist.name, override }).catch(() => ({
+          topSongs: [] as FallbackCatalogTrack[],
+          albums: [] as ItunesAlbum[],
+          avatar: '',
+        })),
+        14000,
+        { topSongs: [] as FallbackCatalogTrack[], albums: [] as ItunesAlbum[], avatar: '' },
+      );
+      if (topSongs.length === 0) topSongs = fallback.topSongs;
+      if (albums.length === 0) albums = fallback.albums;
+      fallbackAvatar = fallback.avatar;
+    }
+
+    const coverCandidate = artist.coverArt || albums[0]?.coverArt || topSongs[0]?.artworkFull || fallbackAvatar;
     const avatar = await resolveArtistAvatar(artist.name, coverCandidate, override);
     const related = await mapLimit(relatedRaw.slice(0, 6), 4, (item) => withResolvedArtistAvatar(item, override));
 
@@ -1028,11 +1363,33 @@ app.get('/api/discover/album', async (req: Request, res: Response) => {
     return;
   }
   try {
-    const details = await findItunesAlbumDetails(
-      albumId && Number.isFinite(albumId) ? albumId : undefined,
-      rawArtist,
-      rawTitle,
-    );
+    const override = soundCloudOverride(req);
+    const prefixedCollection = /^(soundcloud|audiomack):/i.test(rawId);
+    let details: FallbackAlbumPayload | null = null;
+
+    if (!prefixedCollection) {
+      try {
+        details = await findItunesAlbumDetails(
+          albumId && Number.isFinite(albumId) ? albumId : undefined,
+          rawArtist,
+          rawTitle,
+        );
+      } catch (error) {
+        console.warn('[discover] iTunes album lookup failed, using SoundCloud/Audiomack fallback:', errorMessage(error));
+        details = null;
+      }
+    }
+
+    if (!details) {
+      details = await resolveAlbumFallback({ rawId, artist: rawArtist, title: rawTitle, override });
+    }
+
+    // If a non-iTunes id could not be resolved locally but title/artist were given,
+    // still try the Apple search as a last resort.
+    if (!details && prefixedCollection && (rawArtist || rawTitle)) {
+      details = await findItunesAlbumDetails(undefined, rawArtist, rawTitle).catch(() => null);
+    }
+
     if (!details) {
       res.status(404).json({ error: 'Album not found' });
       return;

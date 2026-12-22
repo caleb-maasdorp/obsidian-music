@@ -3,10 +3,30 @@
  * art, plus artist/album discovery for the Home shelves.
  */
 
-import { USER_AGENT, normalizeText } from './common.ts';
+import { normalizeText } from './common.ts';
 
 const ITUNES_SEARCH = 'https://itunes.apple.com/search';
 const ITUNES_LOOKUP = 'https://itunes.apple.com/lookup';
+
+/** Standard browser headers so Apple's edge does not reject requests with HTTP 403. */
+const APPLE_BROWSER_HEADERS: Record<string, string> = {
+  'User-Agent':
+    'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+  Accept: 'application/json',
+  'Accept-Language': 'en-US,en;q=0.9',
+};
+
+/** In-memory TTL cache for Apple Music / iTunes lookup + search responses (30 minutes). */
+const ITUNES_CACHE_TTL_MS = 30 * 60 * 1000;
+const ITUNES_CACHE_MAX_ENTRIES = 600;
+const itunesResponseCache = new Map<string, { at: number; rows: Record<string, unknown>[] }>();
+const itunesInFlight = new Map<string, Promise<Record<string, unknown>[]>>();
+
+function pruneItunesCache(): void {
+  if (itunesResponseCache.size <= ITUNES_CACHE_MAX_ENTRIES) return;
+  const oldest = itunesResponseCache.keys().next().value;
+  if (oldest !== undefined) itunesResponseCache.delete(oldest);
+}
 
 export interface ItunesTrack {
   trackId: number;
@@ -110,14 +130,46 @@ function normalizeArtist(row: Record<string, unknown>): ItunesArtist | null {
   };
 }
 
-async function itunesFetch(url: string): Promise<Record<string, unknown>[]> {
+async function fetchItunesRows(url: string): Promise<Record<string, unknown>[]> {
   const response = await fetch(url, {
-    headers: { 'User-Agent': USER_AGENT, Accept: 'application/json' },
+    headers: APPLE_BROWSER_HEADERS,
     signal: AbortSignal.timeout(12000),
   });
   if (!response.ok) throw new Error(`iTunes API responded with HTTP ${response.status}`);
   const data = (await response.json()) as { results?: unknown[] };
-  return Array.isArray(data.results) ? data.results.map((item) => (item && typeof item === 'object' ? (item as Record<string, unknown>) : {})) : [];
+  return Array.isArray(data.results)
+    ? data.results.map((item) => (item && typeof item === 'object' ? (item as Record<string, unknown>) : {}))
+    : [];
+}
+
+/** Cached Apple request: reuses responses for 30 minutes and dedupes concurrent calls. */
+async function itunesFetch(url: string): Promise<Record<string, unknown>[]> {
+  const now = Date.now();
+  const cached = itunesResponseCache.get(url);
+  if (cached) {
+    if (now - cached.at < ITUNES_CACHE_TTL_MS) return cached.rows;
+    itunesResponseCache.delete(url);
+  }
+  const pending = itunesInFlight.get(url);
+  if (pending) return pending;
+  const request = fetchItunesRows(url)
+    .then((rows) => {
+      itunesResponseCache.delete(url);
+      itunesResponseCache.set(url, { at: Date.now(), rows });
+      pruneItunesCache();
+      return rows;
+    })
+    .finally(() => {
+      itunesInFlight.delete(url);
+    });
+  itunesInFlight.set(url, request);
+  return request;
+}
+
+/** Clears the in-memory Apple response cache (exposed for tests / manual resets). */
+export function clearItunesCache(): void {
+  itunesResponseCache.clear();
+  itunesInFlight.clear();
 }
 
 export async function itunesSearchTracks(term: string, limit = 10): Promise<ItunesTrack[]> {

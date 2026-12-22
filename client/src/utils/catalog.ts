@@ -20,6 +20,9 @@ export interface CatalogTrackInput {
   genre?: string;
   duration?: number;
   shareUrl?: string;
+  source?: Track['source'];
+  sourceId?: string;
+  audioUrl?: string;
 }
 
 interface ResolvedServerTrack {
@@ -49,8 +52,14 @@ function norm(value: string): string {
     .trim();
 }
 
+function toTrackSource(value: string | undefined): Track['source'] | undefined {
+  if (value === 'soundcloud' || value === 'audiomack' || value === 'youtube') return value;
+  return undefined;
+}
+
 /** Converts an iTunes catalog track + album context into a resolution input. */
 export function catalogTrackInput(track: CatalogTrack, album?: CatalogAlbum): CatalogTrackInput {
+  const source = toTrackSource(track.source);
   return {
     title: track.title,
     artist: album?.artist || track.artist,
@@ -61,6 +70,9 @@ export function catalogTrackInput(track: CatalogTrack, album?: CatalogAlbum): Ca
     genre: track.genre || album?.genre || '',
     duration: track.trackTimeMillis && track.trackTimeMillis > 0 ? Math.round(track.trackTimeMillis / 1000) : 0,
     shareUrl: track.shareUrl || album?.shareUrl,
+    source,
+    sourceId: track.sourceId,
+    audioUrl: track.audioUrl,
   };
 }
 
@@ -91,6 +103,27 @@ export async function resolveCatalogTrack(input: CatalogTrackInput): Promise<Tra
       genre: input.genre || existing.genre,
       duration: input.duration && input.duration > 0 ? input.duration : existing.duration,
     };
+  }
+
+  // Fallback SoundCloud / Audiomack tracklists already carry a playable stream.
+  if (input.audioUrl && input.source) {
+    const sourceId = input.sourceId || norm(input.title).replace(/\s+/g, '-') || `track-${Date.now()}`;
+    return sanitizeTrack({
+      id: `${input.source}:${sourceId}`,
+      title: input.title || 'Untitled',
+      artist: input.artist || 'Unknown Artist',
+      album: input.album || 'Single',
+      duration: input.duration && input.duration > 0 ? input.duration : 0,
+      trackNumber: input.trackNumber,
+      year: input.year,
+      genre: input.genre || undefined,
+      coverArt: input.coverArt || PLACEHOLDER_COVER,
+      audioUrl: resolveApiUrl(input.audioUrl),
+      source: input.source,
+      sourceId,
+      shareUrl: input.shareUrl,
+      addedAt: Date.now(),
+    });
   }
 
   const params = new URLSearchParams({ artist: input.artist, title: input.title });
