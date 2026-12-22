@@ -64,7 +64,7 @@ export function TrackRow({
         onClick={handlePlay}
         aria-label={`Play ${track.title}`}
         title={`Play ${track.title}`}
-        className="relative flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-xs tabular-nums text-zinc-400 transition-colors hover:text-white"
+        className="relative hidden h-6 w-6 shrink-0 items-center justify-center rounded-md text-xs tabular-nums text-zinc-400 transition-colors hover:text-white sm:flex"
       >
         <span className={cx('group-hover:opacity-0', isCurrent && 'text-emerald-400 opacity-0')}>
           {safeIndex + 1}
@@ -80,7 +80,7 @@ export function TrackRow({
       </button>
 
       {/* 2. 40x40 cover + title over clickable artist */}
-      <div className="flex min-w-0 flex-1 items-center gap-3">
+      <div className="flex min-w-0 flex-1 items-center gap-3 pr-2">
         <button
           type="button"
           onClick={handlePlay}
@@ -169,7 +169,7 @@ export function TrackRow({
           <Heart size={15} fill={liked ? 'currentColor' : 'none'} />
         </button>
 
-        <span className="w-9 text-right text-xs tabular-nums text-zinc-500">
+        <span className="hidden w-9 text-right text-xs tabular-nums text-zinc-500 sm:inline">
           {track.duration > 0 ? formatTime(track.duration) : '--:--'}
         </span>
 

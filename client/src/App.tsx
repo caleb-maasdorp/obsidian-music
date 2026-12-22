@@ -78,7 +78,7 @@ export function App() {
                 ? `profile-${profilePage.type}-${profilePage.id ?? (profilePage.type === 'artist' ? profilePage.name : profilePage.title)}`
                 : `view-${activeView}`
             }
-            className="animate-page-enter app-content mx-auto w-full max-w-[1440px] px-4 pt-4 sm:px-6 lg:px-8"
+            className="animate-page-enter app-content mx-auto w-full max-w-[1440px] px-4 pt-4 pb-40 sm:px-6 md:pb-28 lg:px-8"
           >
             {profilePage ? <ProfilePage page={profilePage} /> : <ActiveView view={activeView} />}
           </div>

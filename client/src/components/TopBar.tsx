@@ -530,7 +530,7 @@ export function TopBar({ online }: { online: boolean }) {
             active={showQueue}
             disabled={!hasTrack}
             onClick={() => setShowQueue(!showQueue)}
-            className="hidden md:inline-flex lg:flex"
+            className="hidden md:inline-flex"
           >
             <ListMusic size={17} />
           </IconButton>

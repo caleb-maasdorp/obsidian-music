@@ -457,8 +457,8 @@ const handlePlay = (track: Track, queue: Track[]) => {
 
   return (
     <div className="w-full max-w-full overflow-x-hidden px-4 sm:px-6">
-      <div className="mb-4 flex flex-wrap items-center gap-2">
-        <div className="inline-flex rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-1 min-w-0">
+      <div className="mb-4 flex items-center">
+        <div className="inline-flex max-w-full flex-nowrap overflow-x-auto rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-1 min-w-0 scrollbar-none">
           {TABS.map((item) => {
             const Icon = item.icon;
             return (
@@ -468,7 +468,7 @@ const handlePlay = (track: Track, queue: Track[]) => {
                 onClick={() => switchTab(item.id)}
                 aria-pressed={tab === item.id}
                 className={cx(
-                  'inline-flex items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-bold transition-colors',
+                  'inline-flex shrink-0 items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-bold transition-colors',
                   tab === item.id
                     ? 'bg-[var(--accent)] text-[var(--accent-contrast)]'
                     : 'text-[var(--text-muted)] hover:text-[var(--text)]',
