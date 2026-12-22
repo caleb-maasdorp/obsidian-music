@@ -7,18 +7,21 @@ import {
   FolderOpen,
   Heart,
   Loader2,
+  Play,
   Search,
   Upload,
   X,
 } from 'lucide-react';
+import { apiJson, getErrorMessage } from '../api/base';
 import { useStore } from '../store';
-import type { Track } from '../types';
+import type { AlbumDetails, LibraryFilter, SavedAlbum, Track } from '../types';
+import { catalogTrackInput, resolveCatalogQueue } from '../utils/catalog';
 import { cx } from '../utils/format';
 import { importLocalFiles } from '../utils/import';
-import { EmptyState, SectionCard } from './common';
+import { savedAlbumToCatalogAlbum } from '../utils/savedAlbums';
+import { Cover, EmptyState, SectionCard } from './common';
 import { TrackRow } from './TrackRow';
 
-type Filter = 'all' | 'liked' | 'offline';
 type SortKey = 'added' | 'title' | 'artist' | 'album' | 'duration';
 
 const SORT_LABELS: Record<SortKey, string> = {
@@ -46,18 +49,105 @@ function sortTracks(tracks: Track[], sort: SortKey): Track[] {
   }
 }
 
+function SavedAlbumCard({
+  album,
+  onOpen,
+  onPlay,
+  onRemove,
+  playing,
+  className,
+}: {
+  album: SavedAlbum;
+  onOpen: () => void;
+  onPlay: () => void;
+  onRemove: () => void;
+  playing: boolean;
+  className?: string;
+}) {
+  const trackCount = album.trackCount || album.tracks.length;
+  return (
+    <div className={cx('media-card group min-w-0 rounded-2xl border border-transparent p-1.5', className)}>
+      <div className="relative aspect-square w-full overflow-hidden rounded-xl border border-[var(--border)] bg-black/30">
+        <button
+          type="button"
+          onClick={onOpen}
+          className="block h-full w-full"
+          aria-label={`Open album ${album.title}`}
+          title={`Open album ${album.title}`}
+        >
+          <Cover src={album.artwork} alt={album.title} className="h-full w-full" rounded="rounded-xl" />
+        </button>
+        <button
+          type="button"
+          onClick={(event) => {
+            event.stopPropagation();
+            onPlay();
+          }}
+          disabled={playing}
+          aria-label={`Play ${album.title}`}
+          title={`Play ${album.title}`}
+          className="absolute bottom-2 right-2 flex h-10 w-10 items-center justify-center rounded-full bg-emerald-500 text-black opacity-100 shadow-xl transition-all duration-150 hover:scale-105 focus-visible:opacity-100 disabled:opacity-70 sm:opacity-0 sm:group-hover:opacity-100"
+        >
+          {playing ? (
+            <Loader2 size={16} className="animate-spin" />
+          ) : (
+            <Play size={17} fill="currentColor" className="translate-x-[1px]" />
+          )}
+        </button>
+        <button
+          type="button"
+          onClick={(event) => {
+            event.stopPropagation();
+            onRemove();
+          }}
+          aria-label={`Remove ${album.title} from library`}
+          title="Remove saved album"
+          className="absolute right-2 top-2 flex h-8 w-8 items-center justify-center rounded-full bg-black/65 text-emerald-300 opacity-100 backdrop-blur transition-opacity hover:bg-black/85 focus-visible:opacity-100 sm:opacity-0 sm:group-hover:opacity-100"
+        >
+          <Heart size={14} fill="currentColor" />
+        </button>
+      </div>
+      <button
+        type="button"
+        onClick={onOpen}
+        className="mt-2.5 block w-full truncate text-left text-[13px] font-semibold transition-colors hover:underline"
+        title={album.title}
+      >
+        {album.title}
+      </button>
+      <button
+        type="button"
+        onClick={onOpen}
+        className="block w-full truncate text-left text-xs text-[var(--text-muted)] transition-colors hover:text-[var(--text)] hover:underline"
+        title={album.artist}
+      >
+        {album.artist}
+      </button>
+      <p className="mt-0.5 truncate text-[11px] text-[var(--text-faint)]">
+        {trackCount} track{trackCount === 1 ? '' : 's'}
+        {album.year ? ` \u00b7 ${album.year}` : ''}
+      </p>
+    </div>
+  );
+}
+
 export function LibraryView() {
   const library = useStore((state) => state.library);
   const likedIds = useStore((state) => state.likedIds);
+  const savedAlbums = useStore((state) => state.savedAlbums);
+  const filter = useStore((state) => state.libraryFilter);
+  const setFilter = useStore((state) => state.setLibraryFilter);
   const addTracks = useStore((state) => state.addTracks);
   const removeTrack = useStore((state) => state.removeTrack);
+  const toggleSaveAlbum = useStore((state) => state.toggleSaveAlbum);
+  const openAlbumPage = useStore((state) => state.openAlbumPage);
   const notify = useStore((state) => state.notify);
   const setActiveView = useStore((state) => state.setActiveView);
 
   const [search, setSearch] = useState('');
-  const [filter, setFilter] = useState<Filter>('all');
   const [sort, setSort] = useState<SortKey>('added');
   const [importing, setImporting] = useState<{ done: number; total: number; current: string } | null>(null);
+  const [playingAlbumId, setPlayingAlbumId] = useState<string | null>(null);
   const [dragging, setDragging] = useState(false);
   const dragDepth = useRef(0);
   const inputRef = useRef<HTMLInputElement | null>(null);
@@ -111,6 +201,7 @@ export function LibraryView() {
     const query = search.trim().toLowerCase();
     return sortTracks(
       library.filter((track) => {
+        if (filter === 'albums') return false;
         if (filter === 'liked' && !likedIds.includes(track.id)) return false;
         if (filter === 'offline' && !(track.source === 'local-device' || track.offline)) return false;
         if (!query) return true;
@@ -125,8 +216,24 @@ export function LibraryView() {
     );
   }, [library, likedIds, filter, sort, search]);
 
-  const counts: Record<Filter, number> = {
+  const filteredAlbums = useMemo(() => {
+    const query = search.trim().toLowerCase();
+    return [...savedAlbums]
+      .filter((album) => {
+        if (!query) return true;
+        return (
+          album.title.toLowerCase().includes(query) ||
+          album.artist.toLowerCase().includes(query) ||
+          (album.genre ?? '').toLowerCase().includes(query) ||
+          String(album.year ?? '').includes(query)
+        );
+      })
+      .sort((a, b) => b.savedAt - a.savedAt);
+  }, [savedAlbums, search]);
+
+  const counts: Record<LibraryFilter, number> = {
     all: library.length,
+    albums: savedAlbums.length,
     liked: likedIds.filter((id) => library.some((track) => track.id === id)).length,
     offline: offlineCount,
   };
@@ -135,6 +242,70 @@ export function LibraryView() {
     removeTrack(track.id);
     notify(`Removed "${track.title}" from your library.`, 'info');
   };
+
+  const openSavedAlbum = (album: SavedAlbum) => {
+    const catalog = savedAlbumToCatalogAlbum(album);
+    openAlbumPage({ id: catalog.id || undefined, title: album.title, artist: album.artist });
+  };
+
+  const removeSavedAlbum = (album: SavedAlbum) => {
+    toggleSaveAlbum({ album: savedAlbumToCatalogAlbum(album), tracks: album.tracks });
+    notify(`Removed "${album.title}" from your library.`, 'info');
+  };
+
+  const playSavedAlbum = async (album: SavedAlbum) => {
+    if (playingAlbumId) return;
+    setPlayingAlbumId(album.id);
+    try {
+      let catalog = savedAlbumToCatalogAlbum(album);
+      let tracks = album.tracks ?? [];
+      if (tracks.length === 0) {
+        const params = new URLSearchParams();
+        if (catalog.id) params.set('id', String(catalog.id));
+        if (album.artist) params.set('artist', album.artist);
+        if (album.title) params.set('title', album.title);
+        const data = await apiJson<AlbumDetails>(`/api/discover/album?${params.toString()}`, {
+          timeoutMs: 35000,
+        });
+        tracks = data.tracks ?? [];
+        catalog = data.album ?? catalog;
+      }
+      const inputs = tracks.map((track) => catalogTrackInput(track, catalog));
+      const playable = await resolveCatalogQueue(inputs);
+      if (playable.length === 0) {
+        notify(`No playable underground streams found for "${album.title}".`, 'info');
+        return;
+      }
+      const state = useStore.getState();
+      state.addTracks(playable);
+      state.playQueue(playable, 0);
+      notify(
+        `Playing ${playable.length} track${playable.length === 1 ? '' : 's'} from "${album.title}".`,
+        'success',
+      );
+    } catch (err) {
+      notify(getErrorMessage(err), 'error');
+    } finally {
+      setPlayingAlbumId(null);
+    }
+  };
+
+  const renderAlbumGrid = (albums: SavedAlbum[]) => (
+    <div className="stagger-list grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
+      {albums.map((album) => (
+        <SavedAlbumCard
+          key={album.id}
+          album={album}
+          playing={playingAlbumId === album.id}
+          onOpen={() => openSavedAlbum(album)}
+          onPlay={() => void playSavedAlbum(album)}
+          onRemove={() => removeSavedAlbum(album)}
+        />
+      ))}
+    </div>
+  );
+
+  const showEmptyLibrary = library.length === 0 && savedAlbums.length === 0;
 
   return (
     <div
@@ -162,7 +333,10 @@ export function LibraryView() {
           </div>
           <h1 className="mt-1 text-3xl font-extrabold tracking-tight sm:text-4xl">Your Library</h1>
         </div>
-        <p className="mt-0 sm:mt-0 text-[var(--text-muted)]">{library.length} tracks &middot; {offlineCount} saved offline</p>
+        <p className="mt-0 sm:mt-0 text-[var(--text-muted)]">
+          {library.length} track{library.length === 1 ? '' : 's'} &middot; {savedAlbums.length} saved album
+          {savedAlbums.length === 1 ? '' : 's'} &middot; {offlineCount} saved offline
+        </p>
       </div>
 
       {importing ? (
@@ -185,12 +359,12 @@ export function LibraryView() {
         </SectionCard>
       ) : null}
 
-      {library.length === 0 ? (
+      {showEmptyLibrary ? (
         <SectionCard>
           <EmptyState
             icon={<Disc3 size={30} />}
             title="Your library is empty"
-            description="Import your own audio files or browse free, legal catalogs. Everything you add here is saved in this browser for instant, offline playback."
+            description="Import your own audio files or browse free, legal catalogs. Save albums to keep them here, and everything you add stays in this browser for instant, offline playback."
             action={
               <div className="flex flex-wrap items-center justify-center gap-2">
                 <button type="button" className="btn btn-primary" onClick={() => inputRef.current?.click()}>
@@ -218,9 +392,10 @@ export function LibraryView() {
               {(
                 [
                   ['all', 'All'],
+                  ['albums', 'Albums'],
                   ['liked', 'Liked'],
                   ['offline', 'Offline'],
-                ] as Array<[Filter, string]>
+                ] as Array<[LibraryFilter, string]>
               ).map(([key, label]) => (
                 <button
                   key={key}
@@ -228,6 +403,7 @@ export function LibraryView() {
                   className={cx('chip', filter === key && 'active')}
                   onClick={() => setFilter(key)}
                 >
+                  {key === 'albums' ? <Disc3 size={12} /> : null}
                   {key === 'liked' ? <Heart size={12} fill={filter === key ? 'currentColor' : 'none'} /> : null}
                   {key === 'offline' ? <Check size={12} /> : null}
                   {label}
@@ -262,59 +438,127 @@ export function LibraryView() {
                   </button>
                 ) : null}
               </div>
-              <div className="flex items-center gap-2">
-                <ArrowDownUp size={15} className="flex-shrink-0 text-[var(--text-faint)]" />
-                <select
-                  value={sort}
-                  onChange={(event) => setSort(event.target.value as SortKey)}
-                  className="input py-2.5"
-                  aria-label="Sort library"
-                >
-                  {(Object.keys(SORT_LABELS) as SortKey[]).map((key) => (
-                    <option key={key} value={key}>
-                      {SORT_LABELS[key]}
-                    </option>
-                  ))}
-                </select>
-              </div>
+              {filter !== 'albums' ? (
+                <div className="flex items-center gap-2">
+                  <ArrowDownUp size={15} className="flex-shrink-0 text-[var(--text-faint)]" />
+                  <select
+                    value={sort}
+                    onChange={(event) => setSort(event.target.value as SortKey)}
+                    className="input py-2.5"
+                    aria-label="Sort library"
+                  >
+                    {(Object.keys(SORT_LABELS) as SortKey[]).map((key) => (
+                      <option key={key} value={key}>
+                        {SORT_LABELS[key]}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              ) : null}
             </div>
           </div>
 
-          {filtered.length === 0 ? (
-            <SectionCard>
-              <EmptyState
-                icon={<Search size={26} />}
-                title="No tracks match"
-                description="Try a different filter or clear your search to see everything in your library."
-                action={
-                  <button
-                    type="button"
-                    className="btn btn-sm"
-                    onClick={() => {
-                      setSearch('');
-                      setFilter('all');
-                    }}
-                  >
-                    Clear filters
-                  </button>
-                }
-              />
-            </SectionCard>
+          {filter === 'albums' ? (
+            filteredAlbums.length === 0 ? (
+              <SectionCard>
+                <EmptyState
+                  icon={<Disc3 size={28} />}
+                  title={savedAlbums.length === 0 ? 'No saved albums yet' : 'No albums match'}
+                  description={
+                    savedAlbums.length === 0
+                      ? 'Open any album and press Save to Library to keep it here for one-click playback.'
+                      : 'Try a different search, or clear the filter to see every saved album.'
+                  }
+                  action={
+                    savedAlbums.length === 0 ? (
+                      <button type="button" className="btn btn-primary btn-sm" onClick={() => setActiveView('search')}>
+                        <Search size={14} /> Find an album
+                      </button>
+                    ) : (
+                      <button type="button" className="btn btn-sm" onClick={() => setSearch('')}>
+                        Clear search
+                      </button>
+                    )
+                  }
+                />
+              </SectionCard>
+            ) : (
+              renderAlbumGrid(filteredAlbums)
+            )
           ) : (
-            <SectionCard className="p-2 sm:p-3">
-              <div className="stagger-list flex flex-col gap-1 w-full">
-                {filtered.map((track, index) => (
-                  <TrackRow
-                    key={track.id}
-                    track={track}
-                    index={index}
-                    context={filtered}
-                    onRemove={() => handleRemove(track)}
-                    removeLabel="Remove from library"
+            <>
+              {filter === 'all' && filteredAlbums.length > 0 ? (
+                <section className="mb-6">
+                  <div className="mb-3 flex items-end justify-between gap-3">
+                    <div>
+                      <h2 className="text-base font-bold tracking-tight">Saved Albums</h2>
+                      <p className="text-xs text-[var(--text-muted)]">Albums saved to your library.</p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setFilter('albums')}
+                      className="text-xs font-medium text-[var(--text-muted)] underline-offset-4 transition-colors hover:text-[var(--text)] hover:underline"
+                    >
+                      See all
+                    </button>
+                  </div>
+                  <div className="scroll-area -mx-1 flex gap-4 overflow-x-auto px-1 pb-2">
+                    {filteredAlbums.map((album) => (
+                      <SavedAlbumCard
+                        key={album.id}
+                        album={album}
+                        playing={playingAlbumId === album.id}
+                        onOpen={() => openSavedAlbum(album)}
+                        onPlay={() => void playSavedAlbum(album)}
+                        onRemove={() => removeSavedAlbum(album)}
+                        className="w-40 shrink-0 sm:w-44"
+                      />
+                    ))}
+                  </div>
+                </section>
+              ) : null}
+
+              {filtered.length === 0 ? (
+                <SectionCard>
+                  <EmptyState
+                    icon={<Search size={26} />}
+                    title={library.length === 0 ? 'No tracks in your library yet' : 'No tracks match'}
+                    description={
+                      library.length === 0
+                        ? 'Your saved albums live above. Import audio files or play an album to add tracks here.'
+                        : 'Try a different filter or clear your search to see everything in your library.'
+                    }
+                    action={
+                      <button
+                        type="button"
+                        className="btn btn-sm"
+                        onClick={() => {
+                          setSearch('');
+                          setFilter('all');
+                        }}
+                      >
+                        {library.length === 0 ? 'Show all' : 'Clear filters'}
+                      </button>
+                    }
                   />
-                ))}
-              </div>
-            </SectionCard>
+                </SectionCard>
+              ) : (
+                <SectionCard className="p-2 sm:p-3">
+                  <div className="stagger-list flex flex-col gap-1 w-full">
+                    {filtered.map((track, index) => (
+                      <TrackRow
+                        key={track.id}
+                        track={track}
+                        index={index}
+                        context={filtered}
+                        onRemove={() => handleRemove(track)}
+                        removeLabel="Remove from library"
+                      />
+                    ))}
+                  </div>
+                </SectionCard>
+              )}
+            </>
           )}
         </>
       )}

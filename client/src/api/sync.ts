@@ -10,6 +10,7 @@
  */
 
 import { apiJson } from './base';
+import type { SavedAlbum } from '../types';
 
 const SYNC_STORAGE_KEY = 'obsidian-sync-sessions';
 const SYNC_TTL_MS = 15 * 60 * 1000; // 15 min (matches server)
@@ -20,6 +21,7 @@ export interface SyncState {
   followedArtists?: string[];
   listeningHistory?: Array<{ id: string; meta?: any; playedAt: number }>;
   tasteDNA?: Record<string, number>;
+  savedAlbums?: SavedAlbum[];
 }
 
 export interface SyncSession {
@@ -126,12 +128,14 @@ export function collectClientState({
   followedArtists,
   listeningHistory,
   tasteDNA,
+  savedAlbums,
 }: {
   likedTrackIds: string[];
   playlists: Record<string, { title: string; trackIds: string[] }>;
   followedArtists: string[];
   listeningHistory: Array<{ id: string; meta?: any; playedAt: number }>;
   tasteDNA: Record<string, number>;
+  savedAlbums?: SavedAlbum[];
 }): SyncState {
   return {
     likedSongs: [...new Set(likedTrackIds)],
@@ -139,6 +143,7 @@ export function collectClientState({
     followedArtists: [...new Set(followedArtists)],
     listeningHistory,
     tasteDNA,
+    savedAlbums: savedAlbums ? [...savedAlbums] : [],
   };
 }
 

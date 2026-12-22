@@ -15,6 +15,7 @@ import {
   type SyncState,
 } from '../api/sync';
 import { useStore } from '../store';
+import { savedAlbumToCatalogAlbum } from '../utils/savedAlbums';
 import { loadTaste, mergeTaste } from '../utils/taste';
 
 const MANUAL_MAX_ATTEMPTS = 3;
@@ -40,6 +41,14 @@ function applySyncToStore(state: SyncState): void {
   }
   if (state.followedArtists?.length) {
     mergeTaste(loadTaste(), { followedArtists: state.followedArtists });
+  }
+  for (const album of state.savedAlbums ?? []) {
+    if (!album || typeof album.title !== 'string') continue;
+    if (store.isAlbumSaved(album.id || album.title)) continue;
+    store.toggleSaveAlbum({
+      album: savedAlbumToCatalogAlbum(album),
+      tracks: Array.isArray(album.tracks) ? album.tracks : [],
+    });
   }
 }
 
@@ -74,6 +83,7 @@ export function SyncModal({
       followedArtists: taste.followedArtists,
       listeningHistory: taste.listeningHistory,
       tasteDNA: {},
+      savedAlbums: store.savedAlbums,
     });
   }, []);
 

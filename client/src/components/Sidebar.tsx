@@ -1,6 +1,7 @@
 import {
   ChevronLeft,
   ChevronRight,
+  Disc3,
   Home,
   Library,
   ListMusic,
@@ -14,6 +15,7 @@ import {
 import { useStore } from '../store';
 import type { ViewId } from '../types';
 import { cx } from '../utils/format';
+import { savedAlbumToCatalogAlbum } from '../utils/savedAlbums';
 import { Cover } from './common';
 
 interface NavItem {
@@ -34,11 +36,14 @@ export function Sidebar() {
   const activeView = useStore((state) => state.activeView);
   const setActiveView = useStore((state) => state.setActiveView);
   const playlists = useStore((state) => state.playlists);
+  const savedAlbums = useStore((state) => state.savedAlbums);
+  const libraryFilter = useStore((state) => state.libraryFilter);
+  const setLibraryFilter = useStore((state) => state.setLibraryFilter);
+  const openAlbumPage = useStore((state) => state.openAlbumPage);
   const sidebarCollapsed = useStore((state) => state.sidebarCollapsed);
   const toggleSidebar = useStore((state) => state.toggleSidebar);
   const mobileOpen = useStore((state) => state.mobileSidebarOpen);
   const setMobileOpen = useStore((state) => state.setMobileSidebarOpen);
-  const libraryCount = useStore((state) => state.library.length);
 
   const go = (view: ViewId) => {
     setActiveView(view);
@@ -120,14 +125,72 @@ export function Sidebar() {
                 >
                   <Icon size={18} className="flex-shrink-0" />
                   <span className="sb-label flex-1 truncate">{item.label}</span>
-                  {item.id === 'library' && libraryCount > 0 ? (
-                    <span className="sb-label tabular-nums rounded-full bg-[var(--surface-3)] px-2 py-0.5 text-[10.5px] font-bold text-[var(--text-muted)]">
-                      {libraryCount}
-                    </span>
-                  ) : null}
                 </button>
               );
             })}
+          </div>
+
+          <p className="sb-label mb-1.5 mt-5 px-2.5 text-[10px] font-bold uppercase tracking-[0.16em] text-[var(--text-faint)]">
+            Your Library
+          </p>
+          <div className="flex flex-col gap-1">
+            <button
+              type="button"
+              title="Saved Albums"
+              onClick={() => {
+                setLibraryFilter('albums');
+                go('library');
+              }}
+              aria-current={activeView === 'library' && libraryFilter === 'albums' ? 'page' : undefined}
+              className={cx(
+                'nav-item sb-row',
+                activeView === 'library' && libraryFilter === 'albums' && 'active',
+                sidebarCollapsed && 'lg:justify-center lg:gap-0 lg:px-0',
+              )}
+            >
+              <Disc3 size={18} className="flex-shrink-0" />
+              <span className="sb-label flex-1 truncate">Saved Albums</span>
+              {savedAlbums.length > 0 ? (
+                <span className="sb-label tabular-nums rounded-full bg-[var(--surface-3)] px-2 py-0.5 text-[10.5px] font-bold text-[var(--text-muted)]">
+                  {savedAlbums.length}
+                </span>
+              ) : null}
+            </button>
+            {savedAlbums.length === 0 ? (
+              <p className="sb-label px-2.5 py-1 text-xs leading-relaxed text-[var(--text-faint)]">
+                Save an album to pin it here.
+              </p>
+            ) : (
+              savedAlbums.slice(0, 6).map((album) => (
+                <button
+                  key={album.id}
+                  type="button"
+                  title={`${album.title} - ${album.artist}`}
+                  onClick={() => {
+                    const catalog = savedAlbumToCatalogAlbum(album);
+                    setLibraryFilter('albums');
+                    go('library');
+                    openAlbumPage({
+                      id: catalog.id || undefined,
+                      title: album.title,
+                      artist: album.artist,
+                    });
+                  }}
+                  className={cx(
+                    'flex items-center gap-2.5 rounded-xl px-2.5 py-2 text-left text-[13px] font-medium text-[var(--text-muted)] transition-colors hover:bg-[var(--surface-3)] hover:text-[var(--text)]',
+                    sidebarCollapsed && 'lg:justify-center lg:gap-0 lg:px-1',
+                  )}
+                >
+                  <Cover
+                    src={album.artwork}
+                    alt={album.title}
+                    className="sb-playlist-thumb h-7 w-7 flex-shrink-0"
+                    rounded="rounded-lg"
+                  />
+                  <span className="sb-label min-w-0 flex-1 truncate">{album.title}</span>
+                </button>
+              ))
+            )}
           </div>
 
           <p className="sb-label mb-1.5 mt-5 px-2.5 text-[10px] font-bold uppercase tracking-[0.16em] text-[var(--text-faint)]">

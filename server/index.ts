@@ -2446,6 +2446,7 @@ interface SyncStatePayload {
   library: Array<Record<string, unknown>>;
   likedIds: string[];
   playlists: Array<Record<string, unknown>>;
+  savedAlbums: Array<Record<string, unknown>>;
   followedArtists: string[];
   listeningHistory: Array<Record<string, unknown>>;
   taste: Record<string, unknown>;
@@ -2508,10 +2509,63 @@ function normalizeSyncState(raw: unknown): SyncStatePayload {
     library: asRecordList(record.library, MAX_SYNC_LIBRARY),
     likedIds: uniqueTextList(Array.isArray(record.likedIds) ? record.likedIds : [], MAX_SYNC_LIBRARY),
     playlists: asRecordList(record.playlists, 500),
+    savedAlbums: asRecordList(record.savedAlbums, 500),
     followedArtists,
     listeningHistory: asRecordList(record.listeningHistory ?? record.history, 500),
     taste: { ...tasteRaw, followedArtists },
   };
+}
+
+function mergeSavedAlbumRecords(
+  base: Array<Record<string, unknown>>,
+  incoming: Array<Record<string, unknown>>,
+): Array<Record<string, unknown>> {
+  const keyOf = (album: Record<string, unknown>): string => {
+    const title = String(album.title ?? '').trim().toLowerCase();
+    const artist = String(album.artist ?? '').trim().toLowerCase();
+    if (title || artist) return `ta:${title}|${artist}`;
+    const id = typeof album.id === 'string' ? album.id.trim().toLowerCase() : '';
+    return id ? `id:${id}` : `title:${title}`;
+  };
+  const trackKey = (track: unknown): string => {
+    const record = asSyncRecord(track);
+    const trackId = String(record.trackId ?? record.id ?? '').trim();
+    const title = String(record.title ?? '').trim().toLowerCase();
+    return `${trackId}|${title}`;
+  };
+  const out = base.map((album) => ({ ...album }));
+  const indexByKey = new Map<string, number>();
+  out.forEach((album, index) => indexByKey.set(keyOf(album), index));
+
+  for (const rawIncoming of incoming) {
+    const key = keyOf(rawIncoming);
+    const existingIndex = indexByKey.get(key);
+    if (existingIndex === undefined) {
+      indexByKey.set(key, out.length);
+      out.push({ ...rawIncoming });
+      continue;
+    }
+    const existing = out[existingIndex];
+    const newer = (Number(rawIncoming.savedAt) || 0) > (Number(existing.savedAt) || 0);
+    const merged: Record<string, unknown> = newer ? { ...existing, ...rawIncoming } : { ...rawIncoming, ...existing };
+    const existingTracks = Array.isArray(existing.tracks) ? existing.tracks : [];
+    const incomingTracks = Array.isArray(rawIncoming.tracks) ? rawIncoming.tracks : [];
+    const tracks: unknown[] = [];
+    const seenTracks = new Set<string>();
+    for (const track of [...existingTracks, ...incomingTracks]) {
+      const trackId = trackKey(track);
+      if (seenTracks.has(trackId)) continue;
+      seenTracks.add(trackId);
+      tracks.push(track);
+      if (tracks.length >= 200) break;
+    }
+    merged.tracks = tracks;
+    merged.trackCount =
+      Math.max(Number(existing.trackCount) || 0, Number(rawIncoming.trackCount) || 0) || tracks.length;
+    merged.savedAt = Math.max(Number(existing.savedAt) || 0, Number(rawIncoming.savedAt) || 0) || Date.now();
+    out[existingIndex] = merged;
+  }
+  return out.slice(0, 500);
 }
 
 function mergePlaylistRecords(base: Array<Record<string, unknown>>, incoming: Array<Record<string, unknown>>): Array<Record<string, unknown>> {
@@ -2624,6 +2678,7 @@ function mergeSyncStates(base: SyncStatePayload, incoming: SyncStatePayload): Sy
     library,
     likedIds: uniqueTextList([...base.likedIds, ...incoming.likedIds], MAX_SYNC_LIBRARY),
     playlists: mergePlaylistRecords(base.playlists, incoming.playlists),
+    savedAlbums: mergeSavedAlbumRecords(base.savedAlbums, incoming.savedAlbums),
     followedArtists,
     listeningHistory: mergeHistoryRecords(base.listeningHistory, incoming.listeningHistory),
     taste,

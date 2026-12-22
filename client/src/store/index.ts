@@ -11,8 +11,12 @@ import { createJSONStorage, persist } from 'zustand/middleware';
 import type {
   ApiSettings,
   BandSettings,
+  CatalogAlbum,
+  CatalogTrack,
+  LibraryFilter,
   Playlist,
   RepeatMode,
+  SavedAlbum,
   SpotifyEntry,
   SubsonicConfig,
   ThemeId,
@@ -20,10 +24,13 @@ import type {
   Track,
   ViewId,
 } from '../types';
+import { resolveApiUrl } from '../api/base';
 import { DEFAULT_API_SETTINGS, loadApiSettings, saveApiSettings } from '../utils/apiSettings';
 import { clamp, uid } from '../utils/format';
 import { idbStorage } from '../utils/idb';
 import { enrichTrackMetadataClient, hasDirtyMetadata, sanitizeTrack } from '../utils/metadata';
+import { PLACEHOLDER_COVER } from '../utils/placeholder';
+import { albumIdentity, albumsMatch } from '../utils/savedAlbums';
 
 export interface PlayerState {
   currentTrack: Track | null;
@@ -70,11 +77,18 @@ export interface NewPlaylistInput {
   matchedIds?: Array<string | null>;
 }
 
+export interface AlbumSavePayload {
+  album: CatalogAlbum;
+  tracks: CatalogTrack[];
+}
+
 export interface AppState {
   // Library
   library: Track[];
   likedIds: string[];
   playlists: Playlist[];
+  savedAlbums: SavedAlbum[];
+  libraryFilter: LibraryFilter;
   // Player
   player: PlayerState;
   // Settings
@@ -93,6 +107,9 @@ export interface AppState {
   updateTrack: (id: string, patch: Partial<Track>) => void;
   removeTrack: (id: string) => void;
   toggleLike: (id: string) => void;
+  toggleSaveAlbum: (payload: AlbumSavePayload) => boolean;
+  isAlbumSaved: (albumIdOrTitle: string | number) => boolean;
+  setLibraryFilter: (filter: LibraryFilter) => void;
   createPlaylist: (input: NewPlaylistInput) => string;
   updatePlaylist: (id: string, patch: Partial<Playlist>) => void;
   deletePlaylist: (id: string) => void;
@@ -195,6 +212,73 @@ const initialPlayer: PlayerState = {
 
 const initialSubsonic: SubsonicConfig = { url: '', username: '', password: '' };
 
+const SAVED_ALBUMS_STORAGE_KEY = 'obsidian-saved-albums';
+
+function loadSavedAlbumsFromLocalStorage(): SavedAlbum[] {
+  if (typeof window === 'undefined') return [];
+  try {
+    const raw = window.localStorage.getItem(SAVED_ALBUMS_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter((item): item is SavedAlbum => {
+        if (!item || typeof item !== 'object') return false;
+        const record = item as Partial<SavedAlbum>;
+        return typeof record.id === 'string' && typeof record.title === 'string' && typeof record.artist === 'string';
+      })
+      .map((item) => ({
+        ...item,
+        artwork: item.artwork || '',
+        trackCount: Number(item.trackCount) || (Array.isArray(item.tracks) ? item.tracks.length : 0),
+        tracks: Array.isArray(item.tracks) ? item.tracks : [],
+        savedAt: Number(item.savedAt) || Date.now(),
+      }));
+  } catch {
+    return [];
+  }
+}
+
+function persistSavedAlbumsToLocalStorage(savedAlbums: SavedAlbum[]): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(SAVED_ALBUMS_STORAGE_KEY, JSON.stringify(savedAlbums));
+  } catch {
+    // Ignore quota / private-mode storage errors; IndexedDB persist still applies.
+  }
+}
+
+function directCatalogTrackToTrack(catalogTrack: CatalogTrack, album: CatalogAlbum): Track | null {
+  const source =
+    catalogTrack.source === 'soundcloud' ||
+    catalogTrack.source === 'audiomack' ||
+    catalogTrack.source === 'youtube'
+      ? catalogTrack.source
+      : null;
+  if (!source || !catalogTrack.audioUrl) return null;
+  const sourceId = catalogTrack.sourceId || String(catalogTrack.trackId);
+  return sanitizeTrack({
+    id: `${source}:${sourceId}`,
+    title: catalogTrack.title || 'Untitled',
+    artist: catalogTrack.artist || album.artist || 'Unknown Artist',
+    album: album.title || catalogTrack.album || 'Single',
+    duration:
+      catalogTrack.trackTimeMillis && catalogTrack.trackTimeMillis > 0
+        ? Math.round(catalogTrack.trackTimeMillis / 1000)
+        : 0,
+    trackNumber: catalogTrack.trackNumber,
+    discNumber: catalogTrack.discNumber,
+    year: catalogTrack.year ?? album.year,
+    genre: catalogTrack.genre || album.genre || undefined,
+    coverArt: catalogTrack.artworkFull || catalogTrack.artworkUrl100 || album.coverArt || PLACEHOLDER_COVER,
+    audioUrl: resolveApiUrl(catalogTrack.audioUrl),
+    source,
+    sourceId,
+    shareUrl: catalogTrack.shareUrl || album.shareUrl,
+    addedAt: Date.now(),
+  });
+}
+
 let toastCounter = 0;
 let toastTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -243,7 +327,15 @@ function resolveDirtyStoredTracks(): Promise<void> {
 
 type PersistedState = Pick<
   AppState,
-  'library' | 'likedIds' | 'playlists' | 'theme' | 'subsonic' | 'apiSettings' | 'sidebarCollapsed' | 'player'
+  | 'library'
+  | 'likedIds'
+  | 'playlists'
+  | 'savedAlbums'
+  | 'theme'
+  | 'subsonic'
+  | 'apiSettings'
+  | 'sidebarCollapsed'
+  | 'player'
 >;
 
 export const useStore = create<AppState>()(
@@ -252,6 +344,8 @@ export const useStore = create<AppState>()(
       library: [],
       likedIds: [],
       playlists: [],
+      savedAlbums: loadSavedAlbumsFromLocalStorage(),
+      libraryFilter: 'all',
       player: { ...initialPlayer },
       theme: 'obsidian',
       subsonic: { ...initialSubsonic },
@@ -343,6 +437,61 @@ export const useStore = create<AppState>()(
             ? state.likedIds.filter((likedId) => likedId !== id)
             : [...state.likedIds, id],
         }));
+      },
+
+      toggleSaveAlbum: ({ album, tracks }) => {
+        const state = get();
+        const existingIndex = state.savedAlbums.findIndex((item) => albumsMatch(item, album));
+        if (existingIndex >= 0) {
+          const next = state.savedAlbums.filter((_, index) => index !== existingIndex);
+          set({ savedAlbums: next });
+          persistSavedAlbumsToLocalStorage(next);
+          return false;
+        }
+
+        const safeTracks = Array.isArray(tracks) ? tracks : [];
+        const saved: SavedAlbum = {
+          id: albumIdentity(album),
+          title: album.title || 'Unknown Album',
+          artist: album.artist || 'Unknown Artist',
+          artwork: album.coverArt || safeTracks.find((track) => track.artworkFull || track.artworkUrl100)?.artworkFull || '',
+          year: album.year,
+          genre: album.genre,
+          trackCount: safeTracks.length || album.trackCount || 0,
+          tracks: safeTracks,
+          savedAt: Date.now(),
+        };
+        const directTracks = safeTracks
+          .map((track) => directCatalogTrackToTrack(track, album))
+          .filter((track): track is Track => Boolean(track));
+        const next = [saved, ...state.savedAlbums];
+        set((current) => {
+          const existingIds = new Set(current.library.map((track) => track.id));
+          const freshTracks = directTracks.filter((track) => !existingIds.has(track.id));
+          return freshTracks.length > 0
+            ? { savedAlbums: next, library: [...current.library, ...freshTracks] }
+            : { savedAlbums: next };
+        });
+        persistSavedAlbumsToLocalStorage(next);
+        return true;
+      },
+
+      isAlbumSaved: (albumIdOrTitle) => {
+        const needle = String(albumIdOrTitle ?? '').trim().toLowerCase();
+        if (!needle) return false;
+        return get().savedAlbums.some((album) => {
+          const title = album.title.trim().toLowerCase();
+          const artist = album.artist.trim().toLowerCase();
+          return (
+            album.id.trim().toLowerCase() === needle ||
+            title === needle ||
+            `${title}|${artist}` === needle
+          );
+        });
+      },
+
+      setLibraryFilter: (filter) => {
+        set({ libraryFilter: filter });
       },
 
       createPlaylist: (input) => {
@@ -905,6 +1054,7 @@ export const useStore = create<AppState>()(
         library: state.library,
         likedIds: state.likedIds,
         playlists: state.playlists,
+        savedAlbums: state.savedAlbums,
         theme: state.theme,
         subsonic: state.subsonic,
         apiSettings: state.apiSettings,
@@ -937,11 +1087,15 @@ export const useStore = create<AppState>()(
         const savedCurrentTrack = savedPlayer?.currentTrack
           ? cleanTrack(savedPlayer.currentTrack as Track)
           : null;
+        const persistedSavedAlbums = Array.isArray(saved.savedAlbums) ? saved.savedAlbums : [];
+        const localSavedAlbums = loadSavedAlbumsFromLocalStorage();
+        const savedAlbums = persistedSavedAlbums.length > 0 ? persistedSavedAlbums : localSavedAlbums;
         return {
           ...currentState,
           library: rawLibrary.map(cleanTrack),
           likedIds: Array.isArray(saved.likedIds) ? saved.likedIds : currentState.likedIds,
           playlists: Array.isArray(saved.playlists) ? saved.playlists : currentState.playlists,
+          savedAlbums,
           theme: saved.theme ?? currentState.theme,
           sidebarCollapsed: saved.sidebarCollapsed ?? currentState.sidebarCollapsed,
           subsonic: { ...initialSubsonic, ...(saved.subsonic ?? {}) },

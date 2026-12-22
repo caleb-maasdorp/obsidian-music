@@ -191,6 +191,22 @@ export interface AlbumDetails {
   tracks: CatalogTrack[];
 }
 
+/** A catalog album saved to the user's library. */
+export interface SavedAlbum {
+  id: string;
+  title: string;
+  artist: string;
+  artwork: string;
+  year?: number;
+  genre?: string;
+  trackCount: number;
+  tracks: CatalogTrack[];
+  savedAt: number;
+}
+
+/** Filter selected in the Library view (shared with the sidebar). */
+export type LibraryFilter = 'all' | 'albums' | 'liked' | 'offline';
+
 /** iTunes enrichment payload used by the full-screen player metadata pill. */
 export interface EnrichedMetadata {
   enriched: boolean;
