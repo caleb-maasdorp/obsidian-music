@@ -263,11 +263,65 @@ function decodeXmlEntities(value: string): string {
     .replace(/&#(\d+);/g, (_, code: string) => String.fromCharCode(Number(code)));
 }
 
-/** Searches YouTube videos without an API key. Returns playable-metadata-only tracks. */
-export async function searchYouTube(query: string, limit = 12): Promise<ClientTrack[]> {
+/** Searches YouTube via the Data API v3 when a key is supplied; throws on failure. */
+async function searchYouTubeDataApi(query: string, limit: number, apiKey: string): Promise<ClientTrack[]> {
+  const response = await fetch(
+    `https://www.googleapis.com/youtube/v3/search?part=snippet&type=video&videoCategoryId=10` +
+      `&maxResults=${encodeURIComponent(String(limit))}&q=${encodeURIComponent(query)}&key=${encodeURIComponent(apiKey)}`,
+    { headers: { Accept: 'application/json' }, signal: AbortSignal.timeout(15000) },
+  );
+  if (!response.ok) throw new Error(`YouTube Data API responded with HTTP ${response.status}`);
+  const data = (await response.json()) as {
+    items?: Array<{
+      id?: { videoId?: string };
+      snippet?: { title?: string; channelTitle?: string; thumbnails?: Record<string, { url?: string }> };
+    }>;
+  };
+  const now = Date.now();
+  const tracks: ClientTrack[] = [];
+  for (const item of data.items ?? []) {
+    const videoId = item.id?.videoId;
+    const rawTitle = item.snippet?.title?.trim() ?? '';
+    if (!videoId || !rawTitle) continue;
+    const rawArtist = (item.snippet?.channelTitle ?? '').trim();
+    const parsed = parseTrackMetadata({ title: rawTitle, artist: rawArtist, album: '' });
+    const thumbnails = item.snippet?.thumbnails ?? {};
+    const coverArt =
+      thumbnails.medium?.url ||
+      thumbnails.high?.url ||
+      thumbnails.default?.url ||
+      `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`;
+    tracks.push({
+      id: `youtube:${videoId}`,
+      title: parsed.title,
+      artist: parsed.artist,
+      album: parsed.album,
+      duration: 0,
+      coverArt,
+      audioUrl: youtubeAudioStreamUrl(videoId),
+      streamUrl: youtubeAudioStreamUrl(videoId),
+      source: 'youtube',
+      sourceId: videoId,
+      shareUrl: `${YT_ORIGIN}/watch?v=${videoId}`,
+      addedAt: now + tracks.length,
+    });
+  }
+  return tracks;
+}
+
+/** Searches YouTube videos. Uses the Data API when `apiKey` is set, otherwise scrapes keylessly. */
+export async function searchYouTube(query: string, limit = 12, apiKey = ''): Promise<ClientTrack[]> {
   const q = query.trim();
   if (!q) return [];
-  const safeLimit = Math.min(30, Math.max(1, Math.floor(limit) || 12));
+  const safeLimit = Math.min(50, Math.max(1, Math.floor(limit) || 12));
+  if (apiKey.trim()) {
+    try {
+      const tracks = await searchYouTubeDataApi(q, safeLimit, apiKey.trim());
+      if (tracks.length > 0) return tracks;
+    } catch {
+      // Data API key missing/invalid or quota exhausted - fall back to keyless scraping.
+    }
+  }
   const response = await fetch(`${YT_ORIGIN}/results?search_query=${encodeURIComponent(q)}&sp=EgIQAQ%253D%253D`, {
     headers: {
       'User-Agent': USER_AGENT,

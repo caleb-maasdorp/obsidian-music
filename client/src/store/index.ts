@@ -944,53 +944,74 @@ export const useStore = create<AppState>()(
       },
 
       addToQueue: (tracks: Track | Track[]) => {
-        const trackList = Array.isArray(tracks) ? tracks : [tracks];
+        const trackList = (Array.isArray(tracks) ? tracks : [tracks]).filter(Boolean);
         if (trackList.length === 0) return;
         set((state) => {
           const existingIds = new Set(state.player.queue.map((t) => t.id));
           const toAdd = trackList.filter((t) => !existingIds.has(t.id));
           if (toAdd.length === 0) return state;
           const newQueue = [...state.player.queue, ...toAdd];
+          // Appending never interrupts the active track.
           return { player: { ...state.player, queue: newQueue } };
         });
+        get().notify('Added to queue', 'info');
       },
 
       playNext: (tracks: Track | Track[]) => {
-        const trackList = Array.isArray(tracks) ? tracks : [tracks];
+        const trackList = (Array.isArray(tracks) ? tracks : [tracks]).filter(Boolean);
         if (trackList.length === 0) return;
         set((state) => {
           const { queue, queueIndex, currentTrack } = state.player;
-          // Remove tracks from queue if already present (avoid duplicates)
-          const filteredQueue = queue.filter((t) => !trackList.some((lt) => lt.id === t.id));
-          // Insert new tracks at the position after currentTrack (or at start if nothing playing)
-          let insertIndex: number;
-          if (currentTrack) {
-            insertIndex = queueIndex + 1;
-            if (insertIndex > queue.length) insertIndex = 0;
-          } else {
-            insertIndex = 0;
+
+          // Nothing playing: start the requested tracks immediately.
+          if (!currentTrack) {
+            const existingIds = new Set(queue.map((t) => t.id));
+            const fresh = trackList.filter((t) => !existingIds.has(t.id));
+            const nextQueue = [...queue, ...fresh];
+            const startIndex = queue.length;
+            return {
+              player: {
+                ...state.player,
+                queue: nextQueue,
+                queueIndex: startIndex,
+                currentTrack: trackList[0],
+                currentTime: 0,
+                duration: trackList[0].duration || 0,
+                isPlaying: true,
+                playNonce: state.player.playNonce + 1,
+                abLoopStart: null,
+                abLoopEnd: null,
+                previewStopAt: null,
+              },
+            };
           }
-          const newQueue = [
-            ...filteredQueue.slice(0, insertIndex),
-            ...trackList,
-            ...filteredQueue.slice(insertIndex),
-          ];
+
+          // Keep the active track untouched; de-duplicate any requested tracks
+          // that already sit later in the queue, then insert right after it.
+          const requestedIds = new Set(trackList.map((t) => t.id));
+          const kept: Track[] = [];
+          let activeIndex = 0;
+          for (let index = 0; index < queue.length; index += 1) {
+            const item = queue[index];
+            if (index === queueIndex) {
+              activeIndex = kept.length;
+              kept.push(item);
+              continue;
+            }
+            if (requestedIds.has(item.id)) continue;
+            kept.push(item);
+          }
+          const insertIndex = activeIndex + 1;
+          const newQueue = [...kept.slice(0, insertIndex), ...trackList, ...kept.slice(insertIndex)];
           return {
             player: {
               ...state.player,
               queue: newQueue,
-              queueIndex: insertIndex,
-              currentTrack: trackList[0],
-              currentTime: 0,
-              duration: trackList[0].duration || 0,
-              isPlaying: true,
-              playNonce: state.player.playNonce + 1,
-              abLoopStart: null,
-              abLoopEnd: null,
-              previewStopAt: null,
+              queueIndex: activeIndex,
             },
           };
         });
+        get().notify('Playing next', 'info');
       },
 
       moveQueueItem: (fromIndex: number, toIndex: number) => {

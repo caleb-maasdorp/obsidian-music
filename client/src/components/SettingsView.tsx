@@ -6,8 +6,10 @@ import {
   Database,
   Disc3,
   Eraser,
+  Hash,
   HardDrive,
   Info,
+  KeyRound,
   Loader2,
   MonitorPlay,
   Palette,
@@ -27,6 +29,7 @@ import { clearAudioStore, getAudioStats } from '../utils/idb';
 import { getCrossfadeSeconds, MAX_CROSSFADE_SECONDS, setCrossfadeSeconds } from '../utils/playback';
 import { SectionCard } from './common';
 import { SyncModal } from './SyncModal';
+import { ApiSettingsCard } from './ApiSettingsCard';
 
 const THEMES: Array<{ id: ThemeId; name: string; description: string; swatches: string[] }> = [
   {
@@ -65,12 +68,18 @@ export function SettingsView() {
   const [stats, setStats] = useState<{ count: number; bytes: number } | null>(null);
   const [busy, setBusy] = useState(false);
 
+  const [syncModalMode, setSyncModalMode] = useState<'show' | 'enter'>('show');
   const [showSyncModal, setShowSyncModal] = useState(false);
   const [crossfadeSeconds, setCrossfadeState] = useState<number>(() => getCrossfadeSeconds());
 
   const handleCrossfadeChange = (value: number) => {
     const next = setCrossfadeSeconds(value);
     setCrossfadeState(next);
+  };
+
+  const openSync = (mode: 'show' | 'enter') => {
+    setSyncModalMode(mode);
+    setShowSyncModal(true);
   };
 
   const refreshHealth = useCallback(async () => {
@@ -96,7 +105,11 @@ export function SettingsView() {
   }, [refreshHealth, refreshStats]);
 
   const handleClearAudio = async () => {
-    if (!window.confirm('Remove all downloaded/imported audio stored in this browser? Library entries remain, but local files would need to be re-imported.')) {
+    if (
+      !window.confirm(
+        'Remove all downloaded/imported audio stored in this browser? Library entries remain, but local files would need to be re-imported.',
+      )
+    ) {
       return;
     }
     setBusy(true);
@@ -110,7 +123,11 @@ export function SettingsView() {
   };
 
   const handleResetApp = async () => {
-    if (!window.confirm('Reset Obsidian Music? This deletes your library, playlists, likes, settings and cached audio from this browser.')) {
+    if (
+      !window.confirm(
+        'Reset Obsidian Music? This deletes your library, playlists, likes, settings and cached audio from this browser.',
+      )
+    ) {
       return;
     }
     setBusy(true);
@@ -141,40 +158,12 @@ export function SettingsView() {
         <div>
           <h1 className="text-2xl font-bold tracking-tight sm:text-[28px]">Settings</h1>
           <p className="mt-1 text-sm text-[var(--text-muted)]">
-            Modules &amp; APIs, themes, equalizer, streaming server and offline storage.
+            Appearance, playback, AI keys, device sync and offline storage.
           </p>
         </div>
       </div>
 
-      {/* ===== Sync Devices ===== */}
-      <SectionCard>
-        <div className="mb-4 flex items-center gap-2.5">
-          <QrCode size={18} className="text-[var(--accent)]" />
-          <h2 className="text-base font-bold">Sync Devices</h2>
-        </div>
-        <p className="text-sm leading-relaxed text-[var(--text-muted)]">
-          Pair your mobile iOS device with this desktop client via QR code or 6-digit code. Shared library,
-          playlists and listening history stay in sync across devices.
-        </p>
-        <div className="mt-3 flex flex-col sm:flex-row gap-2">
-          <button
-            type="button"
-            className="flex-1 btn btn-primary"
-            onClick={() => setShowSyncModal(true)}
-          >
-            <QrCode size={16} /> QR Code
-          </button>
-          <button
-            type="button"
-            className="flex-1 btn btn-secondary"
-            onClick={() => setShowSyncModal(true)}
-          >
-            Code
-          </button>
-        </div>
-      </SectionCard>
-
-      <div className="grid gap-5 xl:grid-cols-2">
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
         {/* ===== Appearance ===== */}
         <SectionCard>
           <div className="mb-4 flex items-center gap-2.5">
@@ -219,69 +208,15 @@ export function SettingsView() {
           </div>
         </SectionCard>
 
-        {/* ===== System status ===== */}
-        <SectionCard>
-          <div className="mb-4 flex items-center gap-2.5">
-            <MonitorPlay size={18} className="text-[var(--accent)]" />
-            <h2 className="text-base font-bold">System status</h2>
-          </div>
-          <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
-            <div className="rounded-xl bg-[var(--surface-2)] p-3">
-              <p className="tabular-nums text-sm font-medium">{health?.status || '—'}</p>
-              <p className="mt-0.5 text-[10px] text-[var(--text-muted)]">Server status</p>
-            </div>
-            <div className="rounded-xl bg-[var(--surface-2)] p-3">
-              <p className="tabular-nums text-sm font-medium">{health?.version || '—'}</p>
-              <p className="mt-0.5 text-[10px] text-[var(--text-muted)]">Version</p>
-            </div>
-            <div className="rounded-xl bg-[var(--surface-2)] p-3">
-              <p className="tabular-nums text-sm font-medium">
-                {health?.services?.ai ? 'LLM configured' : 'Built-in engine'}
-              </p>
-              <p className="mt-0.5 text-[10px] text-[var(--text-muted)]">AI engine</p>
-            </div>
-          </div>
-        </SectionCard>
-
-        {/* ===== Equalizer shortcut ===== */}
-        <SectionCard>
-          <div className="mb-3 flex items-center gap-2.5">
-            <SlidersHorizontal size={18} className="text-[var(--accent)]" />
-            <h2 className="text-base font-bold">Equalizer</h2>
-          </div>
-          <p className="text-sm leading-relaxed text-[var(--text-muted)]">
-            Shape your sound with a 5-band Web Audio equalizer (60 Hz, 230 Hz, 910 Hz, 3.6 kHz, 14 kHz) plus
-            preamp, presets and adjustable playback speed (0.75x - 1.5x).
-          </p>
-          <div className="mt-4 flex flex-wrap items-center gap-2">
-            <span
-              className={cx(
-                'chip chip-static',
-                player.eqEnabled ? 'border-[var(--accent)] text-[var(--accent)]' : '',
-              )}
-            >
-              {player.eqEnabled ? 'Equalizer on' : 'Equalizer off'}
-            </span>
-            <span className="chip chip-static">Speed {player.tempo.toFixed(2)}x</span>
-            <button
-              type="button"
-              className="btn btn-primary ml-auto"
-              onClick={() => setShowEqualizer(true)}
-            >
-              <SlidersHorizontal size={15} /> Open equalizer
-            </button>
-          </div>
-        </SectionCard>
-
-        {/* ===== Playback ===== */}
+        {/* ===== Playback & Crossfade ===== */}
         <SectionCard>
           <div className="mb-3 flex items-center gap-2.5">
             <Waves size={18} className="text-[var(--accent)]" />
-            <h2 className="text-base font-bold">Playback</h2>
+            <h2 className="text-base font-bold">Playback &amp; Crossfade</h2>
           </div>
           <p className="text-sm leading-relaxed text-[var(--text-muted)]">
-            Blend the end of each track into the next with a smooth dual-deck crossfade. Turned off by default;
-            mobile background playback falls back to native gapless transitions.
+            Blend the end of each track into the next with a smooth dual-deck crossfade. Turned off by
+            default; backgrounded mobile playback falls back to native gapless transitions.
           </p>
           <div className="mt-4 rounded-xl bg-[var(--surface-2)] p-3.5">
             <div className="flex items-center justify-between gap-3">
@@ -308,95 +243,90 @@ export function SettingsView() {
               <span>{MAX_CROSSFADE_SECONDS}s</span>
             </div>
           </div>
+
+          <div className="mt-4 rounded-xl border border-[var(--border)] p-3.5">
+            <div className="flex items-center gap-2">
+              <SlidersHorizontal size={15} className="text-[var(--accent)]" />
+              <h3 className="text-sm font-bold">Equalizer</h3>
+            </div>
+            <p className="mt-1.5 text-xs leading-relaxed text-[var(--text-muted)]">
+              5-band Web Audio equalizer, preamp, presets and playback speed (0.75x - 1.5x).
+            </p>
+            <div className="mt-3 flex flex-wrap items-center gap-2">
+              <span
+                className={cx(
+                  'chip chip-static',
+                  player.eqEnabled ? 'border-[var(--accent)] text-[var(--accent)]' : '',
+                )}
+              >
+                {player.eqEnabled ? 'Equalizer on' : 'Equalizer off'}
+              </span>
+              <span className="chip chip-static">Speed {player.tempo.toFixed(2)}x</span>
+              <button type="button" className="btn btn-primary btn-sm ml-auto" onClick={() => setShowEqualizer(true)}>
+                <SlidersHorizontal size={13} /> Open equalizer
+              </button>
+            </div>
+          </div>
         </SectionCard>
 
-        {/* ===== Server status ===== */}
+        {/* ===== AI & API Keys ===== */}
+        <ApiSettingsCard />
+
+        {/* ===== Device Sync ===== */}
+        <section className="rounded-2xl border border-white/[0.08] bg-white/[0.03] p-5">
+          <div className="mb-3 flex items-center gap-2.5">
+            <Cloud size={18} className="text-[var(--accent)]" />
+            <h2 className="text-base font-bold">Device Sync</h2>
+          </div>
+          <p className="text-sm leading-relaxed text-[var(--text-muted)]">
+            Pair your mobile device with this desktop client. Shared library, playlists and listening
+            history stay in sync across devices.
+          </p>
+          <div className="mt-4 flex flex-col gap-2 sm:flex-row">
+            <button
+              type="button"
+              className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-[var(--accent)] px-3.5 py-2.5 text-[12.5px] font-bold text-white transition-colors hover:bg-[var(--accent-strong)]"
+              onClick={() => openSync('show')}
+            >
+              <QrCode size={14} /> Pair via QR Code
+            </button>
+            <button
+              type="button"
+              className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl border border-[var(--border)] bg-[var(--surface-2)] px-3.5 py-2.5 text-[12.5px] font-bold text-[var(--text)] transition-colors hover:border-[var(--border-strong)]"
+              onClick={() => openSync('enter')}
+            >
+              <Hash size={14} /> Enter 6-Digit Code
+            </button>
+          </div>
+          <p className="mt-3 flex items-center gap-1.5 text-[11px] text-[var(--text-faint)]">
+            <KeyRound size={12} /> Pairing codes expire after 15 minutes.
+          </p>
+        </section>
+
+        {/* ===== Offline Storage & System Status ===== */}
         <SectionCard>
           <div className="mb-4 flex items-center gap-2.5">
-            <Cloud size={18} className="text-[var(--accent)]" />
-            <h2 className="text-base font-bold">Obsidian API server</h2>
+            <HardDrive size={18} className="text-[var(--accent)]" />
+            <h2 className="text-base font-bold">Offline Storage &amp; System Status</h2>
             <button
               type="button"
               className="icon-btn icon-btn-sm ml-auto"
-              aria-label="Refresh server status"
-              title="Refresh server status"
-              onClick={() => void refreshHealth()}
+              aria-label="Refresh storage and server status"
+              title="Refresh"
+              onClick={() => {
+                void refreshHealth();
+                void refreshStats();
+              }}
             >
-              <RefreshCw size={15} className={cx(healthLoading && 'animate-spin')} />
+              <RefreshCw size={15} className={cx((healthLoading || busy) && 'animate-spin')} />
             </button>
           </div>
 
           {healthError ? (
-            <p className="flex items-start gap-2 rounded-xl border border-red-400/25 bg-red-400/10 px-3 py-2.5 text-xs text-red-200">
+            <p className="mb-3 flex items-start gap-2 rounded-xl border border-red-400/25 bg-red-400/10 px-3 py-2.5 text-xs text-red-200">
               <CircleAlert size={14} className="mt-0.5 flex-shrink-0" /> {healthError}
             </p>
-          ) : health ? (
-            <div className="flex flex-col gap-2 text-sm">
-              <div className="flex items-center justify-between rounded-xl bg-[var(--surface-2)] px-3 py-2.5">
-                <span className="text-[var(--text-muted)]">Status</span>
-                <span className="inline-flex items-center gap-1.5 font-semibold text-emerald-300">
-                  <span className="h-2 w-2 rounded-full bg-emerald-400" /> {health.status}
-                </span>
-              </div>
-              <div className="flex items-center justify-between rounded-xl bg-[var(--surface-2)] px-3 py-2.5">
-                <span className="text-[var(--text-muted)]">Version</span>
-                <span className="font-semibold">{health.version}</span>
-              </div>
-              <div className="flex items-center justify-between gap-3 rounded-xl bg-[var(--surface-2)] px-3 py-2.5">
-                <span className="text-[var(--text-muted)]">Audiomack</span>
-                <span className="text-right text-xs font-semibold text-emerald-300">
-                  {health.services.audiomack ? 'Public signed streams ready' : 'Available'}
-                </span>
-              </div>
-              <div className="flex items-center justify-between gap-3 rounded-xl bg-[var(--surface-2)] px-3 py-2.5">
-                <span className="text-[var(--text-muted)]">SoundCloud Underground</span>
-                <span className="text-right text-xs font-semibold text-emerald-300">
-                  {health.services.soundcloud ? 'Public web catalog ready' : 'Available'}
-                </span>
-              </div>
-              <div className="flex items-center justify-between gap-3 rounded-xl bg-[var(--surface-2)] px-3 py-2.5">
-                <span className="text-[var(--text-muted)]">YouTube &amp; Metadata</span>
-                <span className="text-right text-xs font-semibold text-emerald-300">
-                  {health.services.youtube ? 'Video search + iTunes metadata ready' : 'Available'}
-                </span>
-              </div>
-              <div className="flex items-center justify-between gap-3 rounded-xl bg-[var(--surface-2)] px-3 py-2.5">
-                <span className="text-[var(--text-muted)]">AI playlist engine</span>
-                <span className="text-right text-xs font-semibold text-emerald-300">
-                  {health.services.ai
-                    ? 'LLM configured + built-in fallback'
-                    : 'Built-in Smart Keyword & Mood Engine'}
-                </span>
-              </div>
-              <p className="mt-1 text-xs leading-relaxed text-[var(--text-faint)]">
-                All modules work with zero configuration. Add optional keys or switch modules in{' '}
-                <span className="font-semibold text-[var(--text-muted)]">Modules &amp; APIs</span> above -
-                no <code className="rounded bg-[var(--surface-3)] px-1.5 py-0.5">server/.env</code> editing
-                needed.
-              </p>
-            </div>
-          ) : (
-            <div className="flex items-center gap-2 text-sm text-[var(--text-muted)]">
-              <Loader2 size={15} className="animate-spin text-[var(--accent)]" /> Checking server...
-            </div>
-          )}
-        </SectionCard>
-
-        {/* ===== Storage ===== */}
-        <SectionCard>
-          <div className="mb-4 flex items-center gap-2.5">
-            <HardDrive size={18} className="text-[var(--accent)]" />
-            <h2 className="text-base font-bold">Offline storage</h2>
-            <button
-              type="button"
-              className="icon-btn icon-btn-sm ml-auto"
-              aria-label="Refresh storage usage"
-              title="Refresh storage usage"
-              onClick={() => void refreshStats()}
-            >
-              <RefreshCw size={15} />
-            </button>
-          </div>
+          ) : null}
 
           <div className="grid grid-cols-3 gap-2">
             <div className="rounded-xl bg-[var(--surface-2)] p-3">
@@ -410,39 +340,69 @@ export function SettingsView() {
             <div className="rounded-xl bg-[var(--surface-2)] p-3">
               <p className="tabular-nums text-xl font-bold">{stats ? formatBytes(stats.bytes) : '...'}</p>
               <p className="mt-0.5 text-[11px] text-[var(--text-muted)]">
-                Audio in {stats?.count ?? 0} file{stats?.count === 1 ? '' : 's'}
+                {stats?.count ?? 0} cached file{(stats?.count ?? 0) === 1 ? '' : 's'}
               </p>
             </div>
           </div>
 
+          <div className="mt-3 flex flex-col gap-1.5 text-xs">
+            <div className="flex items-center justify-between rounded-xl bg-[var(--surface-2)] px-3 py-2">
+              <span className="text-[var(--text-muted)]">API server</span>
+              <span className="flex items-center gap-1.5 font-semibold">
+                {health ? (
+                  <>
+                    <span className="h-2 w-2 rounded-full bg-emerald-400" /> {health.status}
+                  </>
+                ) : (
+                  <Loader2 size={12} className="animate-spin text-[var(--accent)]" />
+                )}
+              </span>
+            </div>
+            <div className="flex items-center justify-between rounded-xl bg-[var(--surface-2)] px-3 py-2">
+              <span className="text-[var(--text-muted)]">Version</span>
+              <span className="font-semibold tabular-nums">{health?.version ?? '—'}</span>
+            </div>
+            <div className="flex items-center justify-between rounded-xl bg-[var(--surface-2)] px-3 py-2">
+              <span className="text-[var(--text-muted)]">AI engine</span>
+              <span className="text-right text-[11px] font-semibold text-emerald-300">
+                {health?.services?.ai ? 'LLM configured + built-in fallback' : 'Built-in Smart Keyword & Mood'}
+              </span>
+            </div>
+          </div>
+
           <p className="mt-3 text-xs leading-relaxed text-[var(--text-muted)]">
-            {playlists.length} playlist{playlists.length === 1 ? '' : 's'} saved. Local files and offline-cached
-            catalog tracks are stored as audio blobs in IndexedDB and played through object URLs, so they work
-            with no connection.
+            {playlists.length} playlist{playlists.length === 1 ? '' : 's'} saved. Local files and
+            offline-cached catalog tracks are stored as audio blobs in IndexedDB and played through object
+            URLs, so they work with no connection.
           </p>
 
           <div className="mt-4 flex flex-wrap gap-2">
             <button
               type="button"
               className="btn btn-danger btn-sm"
-              disabled={busy || (stats?.count ?? 0) === 0}
+              disabled={busy || offlineCount === 0}
               onClick={() => void handleClearAudio()}
             >
               <Eraser size={14} /> Clear offline audio
             </button>
-            <button type="button" className="btn btn-danger btn-sm" disabled={busy} onClick={() => void handleResetApp()}>
+            <button
+              type="button"
+              className="btn btn-danger btn-sm"
+              disabled={busy}
+              onClick={() => void handleResetApp()}
+            >
               <Trash2 size={14} /> Reset all app data
             </button>
           </div>
         </SectionCard>
 
         {/* ===== About ===== */}
-        <SectionCard className="xl:col-span-2">
+        <SectionCard>
           <div className="mb-3 flex items-center gap-2.5">
             <Info size={18} className="text-[var(--accent)]" />
             <h2 className="text-base font-bold">About Obsidian Music</h2>
           </div>
-          <div className="grid gap-4 text-xs leading-relaxed text-[var(--text-muted)] md:grid-cols-2">
+          <div className="grid gap-4 text-xs leading-relaxed text-[var(--text-muted)]">
             <div className="flex gap-2.5">
               <Database size={16} className="mt-0.5 flex-shrink-0 text-[var(--accent)]" />
               <p>
@@ -458,12 +418,11 @@ export function SettingsView() {
                 <span className="font-semibold text-[var(--text)]">Legal sources only:</span> local files,
                 SoundCloud and Audiomack public streams, YouTube Music video playback and search, LRCLIB
                 lyrics and user-supplied Spotify export matching across SoundCloud, Audiomack and YouTube.
-                Tagged downloads embed ID3v2.3 metadata, cover art and lyrics via the API server. No DRM
-                or paywall bypassing.
+                No DRM or paywall bypassing.
               </p>
             </div>
             <div className="flex gap-2.5">
-              <Cloud size={16} className="mt-0.5 flex-shrink-0 text-[var(--accent)]" />
+              <MonitorPlay size={16} className="mt-0.5 flex-shrink-0 text-[var(--accent)]" />
               <p>
                 <span className="font-semibold text-[var(--text)]">Installable PWA:</span> served over HTTPS
                 (or localhost), use Share &rarr; Add to Home Screen on iOS 15.8 Safari or the install button
@@ -482,7 +441,11 @@ export function SettingsView() {
         </SectionCard>
       </div>
 
-      <SyncModal isOpen={showSyncModal} setIsOpen={setShowSyncModal} />
+      <SyncModal
+        isOpen={showSyncModal}
+        setIsOpen={setShowSyncModal}
+        initialMode={syncModalMode}
+      />
     </div>
   );
 }

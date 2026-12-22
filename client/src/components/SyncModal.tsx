@@ -59,9 +59,11 @@ function applySyncToStore(state: SyncState): void {
 export function SyncModal({
   isOpen,
   setIsOpen,
+  initialMode = 'show',
 }: {
   isOpen: boolean;
   setIsOpen: (open: boolean) => void;
+  initialMode?: 'show' | 'enter';
 }) {
   const notify = useStore((state) => state.notify);
 
@@ -105,16 +107,17 @@ export function SyncModal({
     }
   }, [currentClientState]);
 
-  // Create a fresh pairing session whenever the modal opens.
+  // Create a fresh pairing session whenever the modal opens (QR mode only -
+  // "enter a code" needs no server session).
   useEffect(() => {
     if (!isOpen) return;
     setManualCode('');
     setManualAttempts(0);
     setPairingConfirmed(false);
     setError(null);
-    setMode('show');
-    void startSession();
-  }, [isOpen, startSession]);
+    setMode(initialMode);
+    if (initialMode === 'show') void startSession();
+  }, [isOpen, initialMode, startSession]);
 
   // Read ?pair=CODE from URL on mount (mobile deep link).
   useEffect(() => {

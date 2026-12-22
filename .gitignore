@@ -5,5 +5,8 @@ server/data/sc-cache/
 # Dependencies
 node_modules/
 
+# TypeScript build output
+server/dist/
+
 # Runtime sync sessions
 server/data/sync-sessions.json

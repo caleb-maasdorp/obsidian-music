@@ -213,7 +213,17 @@ export function resolveLlmConfig(cfg: AiRuntimeConfig): LlmConfig | null {
     if (!key) return null;
     return { endpoint: 'https://openrouter.ai/api/v1/chat/completions', key, model: model || 'openrouter/auto', provider };
   }
-  if (provider === 'custom' || provider === 'openai' || provider === 'ollama') {
+  if (provider === 'openai') {
+    if (!key) return null;
+    const openaiBase = base || 'https://api.openai.com/v1';
+    return { endpoint: normalizeChatEndpoint(openaiBase), key, model: model || 'gpt-4o-mini', provider };
+  }
+  if (provider === 'gemini') {
+    if (!key) return null;
+    const geminiBase = base || 'https://generativelanguage.googleapis.com/v1beta/openai';
+    return { endpoint: normalizeChatEndpoint(geminiBase), key, model: model || 'gemini-2.0-flash', provider };
+  }
+  if (provider === 'custom' || provider === 'ollama') {
     if (!base) return null;
     return {
       endpoint: normalizeChatEndpoint(base),

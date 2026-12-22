@@ -16,9 +16,10 @@ export const DEFAULT_API_SETTINGS: ApiSettings = {
   aiBaseUrl: '',
   aiKey: '',
   aiModel: '',
+  youtubeApiKey: '',
 };
 
-const PROVIDERS: AiProvider[] = ['builtin', 'groq', 'openrouter', 'custom'];
+const PROVIDERS: AiProvider[] = ['builtin', 'openai', 'gemini', 'groq', 'openrouter', 'custom'];
 
 function asString(value: unknown): string {
   return typeof value === 'string' ? value : '';
@@ -38,6 +39,7 @@ export function loadApiSettings(): ApiSettings {
       aiBaseUrl: asString(parsed.aiBaseUrl).trim(),
       aiKey: asString(parsed.aiKey).trim(),
       aiModel: asString(parsed.aiModel).trim(),
+      youtubeApiKey: asString(parsed.youtubeApiKey).trim(),
     };
   } catch {
     return { ...DEFAULT_API_SETTINGS };
@@ -62,6 +64,7 @@ export function apiSettingsHeaders(settings: ApiSettings = loadApiSettings()): R
     'X-AI-Base-Url': settings.aiBaseUrl.trim(),
     'X-AI-Key': settings.aiKey.trim(),
     'X-AI-Model': settings.aiModel.trim(),
+    'X-YouTube-Api-Key': settings.youtubeApiKey.trim(),
   };
   return Object.fromEntries(Object.entries(headers).filter(([, value]) => Boolean(value)));
 }

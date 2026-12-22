@@ -592,12 +592,13 @@ app.get('/api/youtube/search', async (req: Request, res: Response) => {
   const query = queryString(req.query.q);
   const limit = clampInt(req.query.limit, 12, 1, 30);
   const page = clampInt(req.query.page, 1, 1, 20);
+  const apiKey = headerValue(req, 'x-youtube-api-key');
   if (!query) {
     res.json({ tracks: [], total: 0, page, limit, source: 'youtube' });
     return;
   }
   try {
-    const tracks = await enrichTracksSafe(await searchYouTube(query, limit));
+    const tracks = await enrichTracksSafe(await searchYouTube(query, limit, apiKey));
     res.setHeader('Cache-Control', 'public, max-age=60');
     res.json({ tracks, total: tracks.length, page, limit, source: 'youtube' });
   } catch (error) {

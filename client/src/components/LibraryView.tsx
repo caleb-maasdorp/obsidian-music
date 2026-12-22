@@ -399,7 +399,7 @@ export function LibraryView() {
         </SectionCard>
       ) : (
         <>
-          <div className="mb-4 flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
             <div className="flex flex-wrap items-center gap-2">
               {(
                 [
@@ -424,7 +424,7 @@ export function LibraryView() {
               ))}
             </div>
 
-            <div className="flex flex-col gap-2 sm:flex-row">
+            <div className="flex min-w-0 flex-wrap items-center gap-2">
               <div className="relative sm:w-64">
                 <Search
                   size={16}
@@ -451,7 +451,7 @@ export function LibraryView() {
                 ) : null}
               </div>
               {filter !== 'albums' ? (
-                <div className="flex items-center gap-2">
+                <div className="flex min-w-0 flex-wrap items-center gap-2">
                   <ArrowDownUp size={15} className="flex-shrink-0 text-[var(--text-faint)]" />
                   <select
                     value={sort}

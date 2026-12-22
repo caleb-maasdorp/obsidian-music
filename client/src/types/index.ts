@@ -17,8 +17,8 @@ export type SourceAdapterType =
 /** Top-level app views. */
 export type ViewId = 'home' | 'search' | 'playlists' | 'library' | 'settings';
 
-/** Optional AI provider selected in Settings -> Modules & APIs. */
-export type AiProvider = 'builtin' | 'groq' | 'openrouter' | 'custom';
+/** Optional AI provider selected in Settings -> AI & API Keys. */
+export type AiProvider = 'builtin' | 'openai' | 'gemini' | 'groq' | 'openrouter' | 'custom';
 
 /**
  * Browser-local API module settings. Stored in localStorage and sent to the
@@ -31,6 +31,8 @@ export interface ApiSettings {
   aiBaseUrl: string;
   aiKey: string;
   aiModel: string;
+  /** Optional YouTube Data API key. Empty = keyless scrape (default). */
+  youtubeApiKey: string;
 }
 
 /** Visual themes. */

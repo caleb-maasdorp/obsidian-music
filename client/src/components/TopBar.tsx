@@ -32,8 +32,6 @@ export function TopBar({ online }: { online: boolean }) {
   const showEqualizer = useStore((state) => state.player.showEqualizer);
   const setShowEqualizer = useStore((state) => state.setShowEqualizer);
   const hasTrack = useStore((state) => Boolean(state.player.currentTrack));
-  const [searchVisible, setSearchVisible] = useState(false);
-  const [searchQuery, setSearchQuery] = useState('');
   const [syncModalOpen, setSyncModalOpen] = useState(false);
 
   // Keyboard shortcuts
@@ -67,111 +65,97 @@ export function TopBar({ online }: { online: boolean }) {
   return (
     <header className="topbar sticky top-0 z-30 border-b border-[var(--border)]">
       <div className="flex h-14 items-center gap-2 px-4 sm:px-6 lg:px-8">
-        <IconButton
-          label="Open navigation"
-          small
-          className="lg:hidden"
-          onClick={() => setMobileOpen(true)}
+        {/* Left: navigation + current view title */}
+        <div className="flex min-w-0 flex-1 items-center gap-2">
+          <IconButton
+            label="Open navigation"
+            small
+            className="lg:hidden"
+            onClick={() => setMobileOpen(true)}
+          >
+            <Menu size={19} />
+          </IconButton>
+
+          <h2 className="min-w-0 truncate text-[15px] font-bold tracking-tight">
+            {VIEW_TITLES[activeView]}
+          </h2>
+        </div>
+
+        {/* Center: Spotify-style frosted search pill */}
+        <button
+          type="button"
+          onClick={() => setActiveView('search')}
+          aria-label="Search songs, artists, albums"
+          className="hidden md:flex items-center justify-between gap-2 px-3.5 py-1.5 rounded-full bg-white/[0.06] hover:bg-white/[0.1] border border-white/10 text-xs text-zinc-400 w-56 sm:w-72 transition-colors"
         >
-          <Menu size={19} />
-        </IconButton>
+          <span className="flex min-w-0 items-center gap-2">
+            <Search size={14} className="flex-shrink-0" />
+            <span className="truncate">Search songs, artists, albums...</span>
+          </span>
+          <kbd className="flex-shrink-0 rounded-md border border-white/10 bg-white/[0.06] px-1.5 py-0.5 text-[10px] font-semibold text-zinc-400">
+            Ctrl K
+          </kbd>
+        </button>
 
-        <h2 className="min-w-0 flex-1 truncate text-[15px] font-bold tracking-tight">
-          {VIEW_TITLES[activeView]}
-        </h2>
+        {/* Right: status + controls */}
+        <div className="flex flex-1 items-center justify-end gap-2">
+          <span
+            className={cx(
+              'inline-flex flex-shrink-0 items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-semibold',
+              online
+                ? 'border-[var(--border)] bg-[var(--surface-2)] text-[var(--text-muted)]'
+                : 'border-amber-400/30 bg-amber-400/10 text-amber-200',
+            )}
+            title={online ? 'Online - catalogs and lyrics are reachable' : 'Offline - your library and cached tracks still play'}
+          >
+            {online ? <Wifi size={12} /> : <WifiOff size={12} />}
+            <span className="hidden sm:inline">{online ? 'Online' : 'Offline'}</span>
+          </span>
 
-        <span
-          className={cx(
-            'inline-flex flex-shrink-0 items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-semibold',
-            online
-              ? 'border-[var(--border)] bg-[var(--surface-2)] text-[var(--text-muted)]'
-              : 'border-amber-400/30 bg-amber-400/10 text-amber-200',
-          )}
-          title={online ? 'Online - catalogs and lyrics are reachable' : 'Offline - your library and cached tracks still play'}
-        >
-          {online ? <Wifi size={12} /> : <WifiOff size={12} />}
-          <span className="sm:inline">{online ? 'Online' : 'Offline'}</span>
-        </span>
-
-        {/* Global search bar - visible when search is focused/open */}
-        {searchVisible ? (
-          <div className="flex items-center gap-2">
-            <input
-              type="search"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Escape') {
-                  setSearchVisible(false);
-                  setSearchQuery('');
-                } else if (e.key === 'Enter') {
-                  e.preventDefault();
-                  setActiveView('search');
-                  setSearchQuery('');
-                }
-              }}
-              className="input rounded-lg border border-[var(--border)] px-3 py-2 text-[13px] font-medium placeholder-[Search tracks, artists, albums, or playlists.] focus:outline-none focus:ring-2 focus:ring-[var(--accent)] focus:border-[var(--accent)]"
-              placeholder="Search tracks, artists, albums, or playlists..."
-            />
-            <button
-              type="button"
-              onClick={() => {
-                setSearchVisible(false);
-                setSearchQuery('');
-              }}
-              className="rounded-lg border border-[var(--border)] px-3 py-2 text-[11px] hover:bg-[var(--surface-3)]"
-            >
-              Cancel
-            </button>
-          </div>
-        ) : (
-          // Search trigger button – navigates to Search view
           <IconButton
             label="Search"
             small
+            className="md:hidden"
             onClick={() => setActiveView('search')}
+          >
+            <Search size={17} />
+          </IconButton>
+          <IconButton
+            label="Queue"
+            small
+            active={showQueue}
+            disabled={!hasTrack}
+            onClick={() => setShowQueue(!showQueue)}
+            className="hidden lg:inline-flex"
+          >
+            <ListMusic size={17} />
+          </IconButton>
+          <IconButton
+            label="Equalizer"
+            small
+            active={showEqualizer}
+            onClick={() => setShowEqualizer(!showEqualizer)}
+          >
+            <SlidersHorizontal size={17} />
+          </IconButton>
+          <IconButton
+            label="Settings"
+            small
+            active={activeView === 'settings'}
+            className="lg:hidden"
+            onClick={() => setActiveView('settings')}
+          >
+            <Settings size={17} />
+          </IconButton>
+          <IconButton
+            label="Sync Devices"
+            small
+            onClick={() => setSyncModalOpen(true)}
             className="flex items-center gap-2 rounded-lg border border-[var(--border)] px-3 py-2 text-[11px] hover:bg-[var(--surface-3)]"
           >
-            <Search size={17} /> Search
+            <QrCode size={17} /> Sync
           </IconButton>
-        )}
-
-        <IconButton
-          label="Queue"
-          small
-          active={showQueue}
-          disabled={!hasTrack}
-          onClick={() => setShowQueue(!showQueue)}
-          className="hidden lg:inline-flex"
-        >
-          <ListMusic size={17} />
-        </IconButton>
-        <IconButton
-          label="Equalizer"
-          small
-          active={showEqualizer}
-          onClick={() => setShowEqualizer(!showEqualizer)}
-        >
-          <SlidersHorizontal size={17} />
-        </IconButton>
-        <IconButton
-          label="Settings"
-          small
-          active={activeView === 'settings'}
-          className="lg:hidden"
-          onClick={() => setActiveView('settings')}
-        >
-          <Settings size={17} />
-        </IconButton>
-        <IconButton
-          label="Sync Devices"
-          small
-          onClick={() => setSyncModalOpen(true)}
-          className="flex items-center gap-2 rounded-lg border border-[var(--border)] px-3 py-2 text-[11px] hover:bg-[var(--surface-3)]"
-        >
-          <QrCode size={17} /> Sync
-        </IconButton>
-        {/* Single Online badge – removed duplicate */}
+        </div>
       </div>
       <SyncModal isOpen={syncModalOpen} setIsOpen={setSyncModalOpen} />
     </header>

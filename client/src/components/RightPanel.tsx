@@ -1,10 +1,10 @@
-import { ListMusic, Loader2, Mic2, Trash2, X, Zap, Plus, ArrowLeft, ArrowRight } from 'lucide-react';
+import { useState } from 'react';
+import { ArrowDown, ArrowUp, GripVertical, ListMusic, Loader2, Mic2, Trash2, X, Zap, Plus } from 'lucide-react';
 import { useTrackLyrics } from '../hooks/useLyrics';
 import { useStore } from '../store';
 import { cx } from '../utils/format';
 import { Cover } from './common';
 import { LyricsSourceNote, LyricsView } from './LyricsView';
-import { TrackRow } from './TrackRow';
 
 /** Desktop slide-over panel hosting the queue and synced lyrics. */
 export function RightPanel() {
@@ -15,6 +15,10 @@ export function RightPanel() {
   const clearQueue = useStore((state) => state.clearQueue);
   const setShowLyrics = useStore((state) => state.setShowLyrics);
   const seekTo = useStore((state) => state.seekTo);
+  const jumpToQueueIndex = useStore((state) => state.jumpToQueueIndex);
+  const openArtistPage = useStore((state) => state.openArtistPage);
+
+  const [dragIndex, setDragIndex] = useState<number | null>(null);
 
   const open = player.showQueue || player.showLyrics;
   const mode: 'queue' | 'lyrics' = player.showLyrics ? 'lyrics' : 'queue';
@@ -23,8 +27,7 @@ export function RightPanel() {
 
   if (!open) return null;
 
-  const nextIndex = player.queue.findIndex((_item, index) => index !== player.queueIndex);
-  const lastIndex = player.queue.length - 1;
+  const upcoming = player.queue.slice(player.queueIndex + 1);
 
   return (
     <aside
@@ -113,66 +116,134 @@ export function RightPanel() {
             </div>
           </div>
 
-          <div className="flex gap-2 px-4 py-1.5 border-b border-[var(--border)]">
-            <button
-              type="button"
-              className="btn btn-sm btn-ghost"
-              disabled={nextIndex < 0}
-              onClick={() => {
-                if (nextIndex > 0) moveQueueItem(nextIndex, nextIndex - 1);
-              }}>
-              <ArrowLeft size={12} /> Move Up
-            </button>
-            <button
-              type="button"
-              className="btn btn-sm btn-ghost"
-              disabled={nextIndex < 0 || nextIndex >= lastIndex}
-              onClick={() => {
-                if (nextIndex >= 0 && nextIndex < lastIndex) moveQueueItem(nextIndex, nextIndex + 1);
-              }}>
-              <ArrowRight size={12} /> Move Down
-            </button>
-            <button
-              type="button"
-              className="btn btn-sm btn-danger"
-              disabled={player.queue.length === 0}
-              onClick={() => clearQueue()}>
-              <Trash2 size={12} /> Clear
-            </button>
-          </div>
-
           <div className="scroll-area flex-1 px-2 py-3">
-            <p className="px-2 pb-1.5 text-[10px] font-bold uppercase tracking-[0.16em] text-[var(--text-faint)]">
-              Up next &middot; {Math.max(0, player.queue.length - 1)} track
-              {player.queue.length - 1 === 1 ? '' : 's'}
-            </p>
-            {player.queue.length <= 1 ? (
+            <div className="flex items-center justify-between gap-2 px-2 pb-2">
+              <p className="text-[10px] font-bold uppercase tracking-[0.16em] text-[var(--text-faint)]">
+                Up next &middot; {upcoming.length} track
+                {upcoming.length === 1 ? '' : 's'}
+              </p>
+              {upcoming.length > 0 ? (
+                <button
+                  type="button"
+                  className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[10.5px] font-semibold text-[var(--text-muted)] transition-colors hover:bg-[var(--surface-3)] hover:text-[var(--danger)]"
+                  onClick={() => clearQueue()}
+                >
+                  <Trash2 size={11} /> Clear
+                </button>
+              ) : null}
+            </div>
+            {upcoming.length === 0 ? (
               <p className="px-2 py-3 text-xs leading-relaxed text-[var(--text-muted)]">
-                Nothing else is queued. Play a playlist or album to line up more tracks.
+                Nothing else is queued. Play a playlist or album to line up more tracks, or use Play Next on any track.
               </p>
             ) : (
-              <div className="flex flex-col gap-0.5">
-                {player.queue.map((item, index) => {
-                  if (item.id === track.id && index === player.queueIndex) return null;
+              <div className="flex flex-col gap-1">
+                {upcoming.map((item, idx) => {
+                  const absoluteIndex = player.queueIndex + 1 + idx;
+                  const canMoveUp = idx > 0;
+                  const canMoveDown = idx < upcoming.length - 1;
                   return (
-                    <TrackRow
-                      key={`${item.id}-${index}`}
-                      track={item}
-                      context={player.queue}
-                      onRemove={() => removeFromQueue(index)}
-                      removeLabel="Remove from queue"
-                      showAlbum={false}
-                    />
+                    <div
+                      key={`${item.id}-${absoluteIndex}`}
+                      draggable
+                      onDragStart={(event) => {
+                        setDragIndex(absoluteIndex);
+                        event.dataTransfer.effectAllowed = 'move';
+                        event.dataTransfer.setData('text/plain', String(absoluteIndex));
+                      }}
+                      onDragOver={(event) => {
+                        if (dragIndex === null) return;
+                        event.preventDefault();
+                        event.dataTransfer.dropEffect = 'move';
+                      }}
+                      onDrop={(event) => {
+                        event.preventDefault();
+                        const from = dragIndex ?? Number(event.dataTransfer.getData('text/plain'));
+                        if (Number.isInteger(from) && from >= 0 && from !== absoluteIndex) {
+                          moveQueueItem(from, absoluteIndex);
+                        }
+                        setDragIndex(null);
+                      }}
+                      onDragEnd={() => setDragIndex(null)}
+                      className={cx(
+                        'group flex items-center gap-2 rounded-xl border border-transparent px-1.5 py-1.5 transition-colors hover:border-white/[0.06] hover:bg-white/[0.04]',
+                        dragIndex === absoluteIndex && 'border-[var(--accent)]/40 bg-[var(--accent-soft)] opacity-70',
+                      )}
+                    >
+                      <span className="tabular-nums w-4 flex-shrink-0 text-center text-[11px] font-bold text-[var(--text-faint)]">
+                        {idx + 1}
+                      </span>
+                      <GripVertical
+                        size={14}
+                        className="flex-shrink-0 cursor-grab text-[var(--text-faint)] opacity-50 group-hover:opacity-100"
+                        aria-hidden="true"
+                      />
+                      <Cover
+                        src={item.coverArt}
+                        alt={item.album || item.title}
+                        className="h-9 w-9 flex-shrink-0"
+                        rounded="rounded-lg"
+                      />
+                      <div className="min-w-0 flex-1">
+                        <button
+                          type="button"
+                          onClick={() => jumpToQueueIndex(absoluteIndex)}
+                          title={`Play ${item.title}`}
+                          className="block w-full truncate text-left text-[12.5px] font-semibold transition-colors hover:text-[var(--accent)] hover:underline"
+                        >
+                          {item.title}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => openArtistPage({ name: item.artist })}
+                          title={`Open ${item.artist}`}
+                          className="block w-full truncate text-left text-[11px] text-[var(--text-muted)] transition-colors hover:text-[var(--text)] hover:underline"
+                        >
+                          {item.artist}
+                        </button>
+                      </div>
+                      <div className="flex flex-shrink-0 items-center gap-0.5">
+                        <button
+                          type="button"
+                          aria-label={`Move ${item.title} up`}
+                          title="Move up"
+                          disabled={!canMoveUp}
+                          onClick={() => moveQueueItem(absoluteIndex, absoluteIndex - 1)}
+                          className="flex h-7 w-7 items-center justify-center rounded-lg text-[var(--text-muted)] transition-colors hover:bg-[var(--surface-3)] hover:text-[var(--text)] disabled:cursor-not-allowed disabled:opacity-30"
+                        >
+                          <ArrowUp size={14} />
+                        </button>
+                        <button
+                          type="button"
+                          aria-label={`Move ${item.title} down`}
+                          title="Move down"
+                          disabled={!canMoveDown}
+                          onClick={() => moveQueueItem(absoluteIndex, absoluteIndex + 1)}
+                          className="flex h-7 w-7 items-center justify-center rounded-lg text-[var(--text-muted)] transition-colors hover:bg-[var(--surface-3)] hover:text-[var(--text)] disabled:cursor-not-allowed disabled:opacity-30"
+                        >
+                          <ArrowDown size={14} />
+                        </button>
+                        <button
+                          type="button"
+                          aria-label={`Remove ${item.title} from queue`}
+                          title="Remove from queue"
+                          onClick={() => removeFromQueue(absoluteIndex)}
+                          className="flex h-7 w-7 items-center justify-center rounded-lg text-[var(--text-muted)] transition-colors hover:bg-red-500/15 hover:text-red-300"
+                        >
+                          <X size={14} />
+                        </button>
+                      </div>
+                    </div>
                   );
                 })}
               </div>
             )}
           </div>
 
-          {player.queue.length > 1 ? (
+          {upcoming.length > 0 ? (
             <div className="border-t border-[var(--border)] px-4 py-2.5">
               <p className="flex items-center gap-1.5 text-[11px] text-[var(--text-faint)]">
-                <Trash2 size={12} /> Remove tracks you no longer want up next.
+                <GripVertical size={12} /> Drag to reorder, click a title to play it now.
               </p>
             </div>
           ) : null}
