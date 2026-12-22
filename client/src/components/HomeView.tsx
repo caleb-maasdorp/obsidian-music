@@ -884,7 +884,7 @@ export function HomeView() {
           <div>
             <h2 className="text-lg font-bold tracking-tight">Your Artists</h2>
             <p className="text-xs text-zinc-500">
-              Followed, synced and recently played artists â€” deduplicated automatically.
+              Followed, synced and recently played artists — deduplicated automatically.
             </p>
           </div>
           {recsLoading ? <Loader2 size={16} className="animate-spin text-emerald-400" /> : null}

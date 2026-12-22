@@ -26,6 +26,7 @@ import { searchSoundCloud } from '../api/soundcloud.adapter';
 import { useStore } from '../store';
 import type { CatalogArtist, Track, ViewId } from '../types';
 import { cx } from '../utils/format';
+import { filterDeterministicTracks } from '../utils/trackFilter';
 import { loadTaste, setSearchIntent, toggleFollowedArtist } from '../utils/taste';
 import type { TasteProfile } from '../utils/taste';
 import { Cover, IconButton } from './common';
@@ -156,7 +157,11 @@ export function TopBar({ online }: { online: boolean }) {
         } else {
           setArtist(null);
         }
-        setMatches(tracksSettled.status === 'fulfilled' ? tracksSettled.value.tracks.slice(0, 3) : []);
+        setMatches(
+          tracksSettled.status === 'fulfilled'
+            ? filterDeterministicTracks(tracksSettled.value.tracks.slice(0, 3), q)
+            : [],
+        );
         setSearching(false);
       })();
     }, 250);

@@ -25,6 +25,7 @@ import {
   tokenize,
   type ClientTrack,
 } from './lib/common.ts';
+import { filterAuthenticTracks } from './lib/trackFilter.ts';
 import {
   getSoundCloudClientId,
   soundCloudApiGet,
@@ -373,8 +374,17 @@ app.get('/api/soundcloud/search', async (req: Request, res: Response) => {
   try {
     const result = await searchSoundCloud(query, page, limit, soundCloudOverride(req));
     const tracks = await enrichTracksSafe(result.tracks);
+
+    // Build AI config from request headers (attached by client apiJson).
+    const aiKey = headerValue(req, 'x-ai-key') || process.env.AI_KEY || '';
+    const aiModel = headerValue(req, 'x-ai-model') || process.env.AI_MODEL || '';
+    const aiBaseUrl = headerValue(req, 'x-ai-base-url') || process.env.AI_BASE_URL || '';
+    const llm = aiKey ? { endpoint: aiBaseUrl || 'https://api.openai.com/v1', key: aiKey, model: aiModel } : null;
+
+    const filteredTracks = await filterAuthenticTracks(tracks, query, llm);
+
     res.setHeader('Cache-Control', 'public, max-age=60');
-    res.json({ ...result, tracks });
+    res.json({ ...result, tracks: filteredTracks });
   } catch (error) {
     console.error('[soundcloud] search failed:', error);
     res.status(502).json({ error: errorMessage(error) || 'SoundCloud search failed' });
@@ -386,8 +396,17 @@ app.get('/api/soundcloud/trending', async (req: Request, res: Response) => {
   try {
     const result = await soundCloudPicks(limit, soundCloudOverride(req));
     const tracks = await enrichTracksSafe(result.tracks);
+
+    // Build AI config from request headers.
+    const aiKey = headerValue(req, 'x-ai-key') || process.env.AI_KEY || '';
+    const aiModel = headerValue(req, 'x-ai-model') || process.env.AI_MODEL || '';
+    const aiBaseUrl = headerValue(req, 'x-ai-base-url') || process.env.AI_BASE_URL || '';
+    const llm = aiKey ? { endpoint: aiBaseUrl || 'https://api.openai.com/v1', key: aiKey, model: aiModel } : null;
+
+    const filteredTracks = await filterAuthenticTracks(tracks, '', llm);
+
     res.setHeader('Cache-Control', 'public, max-age=300');
-    res.json({ tracks, total: result.total, page: 1, limit, source: 'soundcloud' });
+    res.json({ tracks: filteredTracks, total: result.total, page: 1, limit, source: 'soundcloud' });
   } catch (error) {
     console.error('[soundcloud] trending failed:', error);
     res.status(502).json({ error: errorMessage(error) || 'SoundCloud trending failed' });
@@ -507,8 +526,17 @@ app.get('/api/audiomack/search', async (req: Request, res: Response) => {
   try {
     const result = await searchAudiomack(query, page, limit);
     const tracks = await enrichTracksSafe(result.tracks);
+
+    // Build AI config from request headers.
+    const aiKey = headerValue(req, 'x-ai-key') || process.env.AI_KEY || '';
+    const aiModel = headerValue(req, 'x-ai-model') || process.env.AI_MODEL || '';
+    const aiBaseUrl = headerValue(req, 'x-ai-base-url') || process.env.AI_BASE_URL || '';
+    const llm = aiKey ? { endpoint: aiBaseUrl || 'https://api.openai.com/v1', key: aiKey, model: aiModel } : null;
+
+    const filteredTracks = await filterAuthenticTracks(tracks, query, llm);
+
     res.setHeader('Cache-Control', 'public, max-age=60');
-    res.json({ ...result, tracks });
+    res.json({ ...result, tracks: filteredTracks });
   } catch (error) {
     console.error('[audiomack] search failed:', error);
     res.status(502).json({ error: 'Audiomack search failed' });
@@ -519,8 +547,17 @@ app.get('/api/audiomack/trending', async (req: Request, res: Response) => {
   const limit = clampInt(req.query.limit, 12, 1, 50);
   try {
     const tracks = await enrichTracksSafe(await audiomackTrending(limit));
+
+    // Build AI config from request headers.
+    const aiKey = headerValue(req, 'x-ai-key') || process.env.AI_KEY || '';
+    const aiModel = headerValue(req, 'x-ai-model') || process.env.AI_MODEL || '';
+    const aiBaseUrl = headerValue(req, 'x-ai-base-url') || process.env.AI_BASE_URL || '';
+    const llm = aiKey ? { endpoint: aiBaseUrl || 'https://api.openai.com/v1', key: aiKey, model: aiModel } : null;
+
+    const filteredTracks = await filterAuthenticTracks(tracks, '', llm);
+
     res.setHeader('Cache-Control', 'public, max-age=300');
-    res.json({ tracks, total: tracks.length, page: 1, limit, source: 'audiomack' });
+    res.json({ tracks: filteredTracks, total: tracks.length, page: 1, limit, source: 'audiomack' });
   } catch (error) {
     console.error('[audiomack] trending failed:', error);
     res.status(502).json({ error: 'Audiomack trending failed' });
@@ -599,8 +636,17 @@ app.get('/api/youtube/search', async (req: Request, res: Response) => {
   }
   try {
     const tracks = await enrichTracksSafe(await searchYouTube(query, limit, apiKey));
+
+    // Build AI config from request headers.
+    const aiKey = headerValue(req, 'x-ai-key') || process.env.AI_KEY || '';
+    const aiModel = headerValue(req, 'x-ai-model') || process.env.AI_MODEL || '';
+    const aiBaseUrl = headerValue(req, 'x-ai-base-url') || process.env.AI_BASE_URL || '';
+    const llm = aiKey ? { endpoint: aiBaseUrl || 'https://api.openai.com/v1', key: aiKey, model: aiModel } : null;
+
+    const filteredTracks = await filterAuthenticTracks(tracks, query, llm);
+
     res.setHeader('Cache-Control', 'public, max-age=60');
-    res.json({ tracks, total: tracks.length, page, limit, source: 'youtube' });
+    res.json({ tracks: filteredTracks, total: tracks.length, page, limit, source: 'youtube' });
   } catch (error) {
     console.error('[youtube] search failed:', error);
     res.status(502).json({ error: 'YouTube search failed' });
@@ -1329,6 +1375,13 @@ app.get('/api/discover/artist', async (req: Request, res: Response) => {
       fallbackAvatar = fallback.avatar;
     }
 
+    // Apply deterministic + AI track filter to topSongs.
+    const llmKey = headerValue(req, 'x-ai-key') || process.env.AI_KEY || '';
+    const llmModel = headerValue(req, 'x-ai-model') || process.env.AI_MODEL || '';
+    const llmBaseUrl = headerValue(req, 'x-ai-base-url') || process.env.AI_BASE_URL || '';
+    const llm = llmKey ? { endpoint: llmBaseUrl || 'https://api.openai.com/v1', key: llmKey, model: llmModel } : null;
+    topSongs = (await filterAuthenticTracks(topSongs, artist.name || '', llm)) as FallbackCatalogTrack[];
+
     const coverCandidate = artist.coverArt || albums[0]?.coverArt || topSongs[0]?.artworkFull || fallbackAvatar;
     const avatar = await resolveArtistAvatar(artist.name, coverCandidate, override);
     const related = await mapLimit(relatedRaw.slice(0, 6), 4, (item) => withResolvedArtistAvatar(item, override));
@@ -1395,6 +1448,14 @@ app.get('/api/discover/album', async (req: Request, res: Response) => {
       res.status(404).json({ error: 'Album not found' });
       return;
     }
+
+    // Apply deterministic + AI track filter to album tracks.
+    const llmKey = headerValue(req, 'x-ai-key') || process.env.AI_KEY || '';
+    const llmModel = headerValue(req, 'x-ai-model') || process.env.AI_MODEL || '';
+    const llmBaseUrl = headerValue(req, 'x-ai-base-url') || process.env.AI_BASE_URL || '';
+    const llm = llmKey ? { endpoint: llmBaseUrl || 'https://api.openai.com/v1', key: llmKey, model: llmModel } : null;
+    details.tracks = (await filterAuthenticTracks(details.tracks, rawTitle || rawArtist || '', llm)) as FallbackCatalogTrack[];
+
     res.setHeader('Cache-Control', 'public, max-age=600');
     res.json(details);
   } catch (error) {
@@ -1591,14 +1652,23 @@ app.get('/api/stream/resolve', async (req: Request, res: Response) => {
         addedAt: Date.now(),
       };
       const track = await withTimeout(enrichClientTrack(baseTrack).catch(() => baseTrack), 4500, baseTrack);
-      res.json({
-        matched: true,
-        score: 10,
-        query: `${title} ${artist}`.trim(),
-        source,
-        track,
-      });
-      return;
+
+    // Apply deterministic + AI track filter to the resolved track.
+    const llmKey = headerValue(req, 'x-ai-key') || process.env.AI_KEY || '';
+    const llmModel = headerValue(req, 'x-ai-model') || process.env.AI_MODEL || '';
+    const llmBaseUrl = headerValue(req, 'x-ai-base-url') || process.env.AI_BASE_URL || '';
+    const llm = llmKey ? { endpoint: llmBaseUrl || 'https://api.openai.com/v1', key: llmKey, model: llmModel } : null;
+    const filtered = await filterAuthenticTracks([track], `${artist} ${title}`, llm);
+    const finalTrack = filtered[0] ?? track;
+
+    res.json({
+      matched: true,
+      score: 10,
+      query: `${title} ${artist}`.trim(),
+      source,
+      track: finalTrack,
+    });
+    return;
     }
     res.status(400).json({ error: `Provide a valid ${source} id` });
     return;
