@@ -505,6 +505,7 @@ export function TopBar({ online }: { online: boolean }) {
           <span
             className={cx(
               'inline-flex flex-shrink-0 items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-semibold',
+              'hidden md:inline-flex',
               online
                 ? 'border-[var(--border)] bg-[var(--surface-2)] text-[var(--text-muted)]'
                 : 'border-amber-400/30 bg-amber-400/10 text-amber-200',
@@ -529,7 +530,7 @@ export function TopBar({ online }: { online: boolean }) {
             active={showQueue}
             disabled={!hasTrack}
             onClick={() => setShowQueue(!showQueue)}
-            className="hidden lg:inline-flex"
+            className="hidden md:inline-flex lg:flex"
           >
             <ListMusic size={17} />
           </IconButton>
@@ -538,6 +539,7 @@ export function TopBar({ online }: { online: boolean }) {
             small
             active={showEqualizer}
             onClick={() => setShowEqualizer(!showEqualizer)}
+            className="hidden md:inline-flex"
           >
             <SlidersHorizontal size={17} />
           </IconButton>
@@ -545,7 +547,7 @@ export function TopBar({ online }: { online: boolean }) {
             label="Settings"
             small
             active={activeView === 'settings'}
-            className="lg:hidden"
+            className="hidden md:inline-flex"
             onClick={() => setActiveView('settings')}
           >
             <Settings size={17} />
@@ -556,7 +558,7 @@ export function TopBar({ online }: { online: boolean }) {
             onClick={() => setSyncModalOpen(true)}
             className="flex items-center gap-2 rounded-lg border border-[var(--border)] px-3 py-2 text-[11px] hover:bg-[var(--surface-3)]"
           >
-            <QrCode size={17} /> Sync
+            <QrCode size={17} /> <span className="hidden sm:inline">Sync</span>
           </IconButton>
         </div>
       </div>
