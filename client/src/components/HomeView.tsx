@@ -1,5 +1,6 @@
 ﻿import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import {
+  Activity,
   Bell,
   Check,
   Disc3,
@@ -40,6 +41,7 @@ import {
   type TasteProfile,
 } from '../utils/taste';
 import { Cover, SourceBadge } from './common';
+import { StatsModal } from './StatsModal';
 
 interface RawServerTrack {
   id?: string;
@@ -179,6 +181,7 @@ export function HomeView() {
   const [taste, setTaste] = useState<TasteProfile>(() => loadTaste());
   const [showSyncPanel, setShowSyncPanel] = useState(false);
   const [showNewReleases, setShowNewReleases] = useState(false);
+  const [showStats, setShowStats] = useState(false);
 
   // Taste DNA Sync inputs
   const [soundcloudInput, setSoundcloudInput] = useState(() => loadTaste().soundcloudUsername);
@@ -690,6 +693,7 @@ export function HomeView() {
 
   return (
     <div className="pb-28">
+      <StatsModal open={showStats} onClose={() => setShowStats(false)} />
       {/* Header */}
       <div className="mb-5 flex flex-wrap items-center gap-3">
         <div className="min-w-0 flex-1">
@@ -703,6 +707,9 @@ export function HomeView() {
         <div className="flex flex-wrap items-center gap-2">
           <button type="button" className="btn btn-sm" onClick={() => refreshAll(taste)}>
             <RefreshCw size={14} /> Refresh
+          </button>
+          <button type="button" className="btn btn-sm" onClick={() => setShowStats(true)}>
+            <Activity size={14} /> Replay &amp; Stats
           </button>
           <button type="button" className="btn btn-primary btn-sm" onClick={() => setActiveView('playlists')}>
             <Sparkles size={14} /> AI Playlist

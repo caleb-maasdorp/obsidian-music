@@ -2450,6 +2450,7 @@ interface SyncStatePayload {
   followedArtists: string[];
   listeningHistory: Array<Record<string, unknown>>;
   taste: Record<string, unknown>;
+  stats: Record<string, unknown>;
 }
 
 interface SyncRoom {
@@ -2513,6 +2514,91 @@ function normalizeSyncState(raw: unknown): SyncStatePayload {
     followedArtists,
     listeningHistory: asRecordList(record.listeningHistory ?? record.history, 500),
     taste: { ...tasteRaw, followedArtists },
+    stats: normalizeStatsRecord(record.stats),
+  };
+}
+
+function syncNumber(value: unknown): number {
+  return typeof value === 'number' && Number.isFinite(value) ? Math.max(0, value) : 0;
+}
+
+function normalizeStatsRecord(raw: unknown): Record<string, unknown> {
+  const record = asSyncRecord(raw);
+  const tracks: Record<string, Record<string, unknown>> = {};
+  const artists: Record<string, Record<string, unknown>> = {};
+  const rawTracks = asSyncRecord(record.tracks);
+  for (const [id, value] of Object.entries(rawTracks).slice(0, 4000)) {
+    if (!id) continue;
+    const stat = asSyncRecord(value);
+    tracks[id] = {
+      trackId: id,
+      title: typeof stat.title === 'string' ? stat.title : '',
+      artist: typeof stat.artist === 'string' ? stat.artist : '',
+      album: typeof stat.album === 'string' ? stat.album : '',
+      coverArt: typeof stat.coverArt === 'string' ? stat.coverArt : '',
+      genre: typeof stat.genre === 'string' ? stat.genre : undefined,
+      source: typeof stat.source === 'string' ? stat.source : 'external-module',
+      plays: syncNumber(stat.plays),
+      seconds: syncNumber(stat.seconds),
+      lastPlayedAt: syncNumber(stat.lastPlayedAt),
+    };
+  }
+  const rawArtists = asSyncRecord(record.artists);
+  for (const [name, value] of Object.entries(rawArtists).slice(0, 2000)) {
+    if (!name) continue;
+    const stat = asSyncRecord(value);
+    artists[name] = {
+      name: typeof stat.name === 'string' && stat.name ? stat.name : name,
+      plays: syncNumber(stat.plays),
+      seconds: syncNumber(stat.seconds),
+      coverArt: typeof stat.coverArt === 'string' ? stat.coverArt : undefined,
+    };
+  }
+  return {
+    totalSeconds: syncNumber(record.totalSeconds),
+    totalPlays: syncNumber(record.totalPlays),
+    tracks,
+    artists,
+    updatedAt: syncNumber(record.updatedAt),
+  };
+}
+
+function mergeStatRecords(
+  base: Record<string, unknown>,
+  incoming: Record<string, unknown>,
+  preferIncomingKey: 'lastPlayedAt' | 'plays' = 'plays',
+): Record<string, Record<string, unknown>> {
+  const baseMap = asSyncRecord(base);
+  const incomingMap = asSyncRecord(incoming);
+  const out: Record<string, Record<string, unknown>> = {};
+  for (const [key, value] of Object.entries(baseMap)) out[key] = { ...asSyncRecord(value) };
+  for (const [key, value] of Object.entries(incomingMap)) {
+    const next = asSyncRecord(value);
+    const existing = out[key];
+    if (!existing) {
+      out[key] = { ...next };
+      continue;
+    }
+    const useIncomingMeta = syncNumber(next[preferIncomingKey]) > syncNumber(existing[preferIncomingKey]);
+    out[key] = {
+      ...(useIncomingMeta ? next : existing),
+      ...(existing.coverArt || next.coverArt ? { coverArt: existing.coverArt || next.coverArt } : {}),
+      plays: Math.max(syncNumber(existing.plays), syncNumber(next.plays)),
+      seconds: Math.max(syncNumber(existing.seconds), syncNumber(next.seconds)),
+    };
+  }
+  return out;
+}
+
+function mergeStatsRecords(base: unknown, incoming: unknown): Record<string, unknown> {
+  const a = asSyncRecord(base);
+  const b = asSyncRecord(incoming);
+  return {
+    totalSeconds: Math.max(syncNumber(a.totalSeconds), syncNumber(b.totalSeconds)),
+    totalPlays: Math.max(syncNumber(a.totalPlays), syncNumber(b.totalPlays)),
+    tracks: mergeStatRecords(asSyncRecord(a.tracks), asSyncRecord(b.tracks), 'lastPlayedAt'),
+    artists: mergeStatRecords(asSyncRecord(a.artists), asSyncRecord(b.artists), 'plays'),
+    updatedAt: Math.max(syncNumber(a.updatedAt), syncNumber(b.updatedAt), Date.now()),
   };
 }
 
@@ -2682,6 +2768,7 @@ function mergeSyncStates(base: SyncStatePayload, incoming: SyncStatePayload): Sy
     followedArtists,
     listeningHistory: mergeHistoryRecords(base.listeningHistory, incoming.listeningHistory),
     taste,
+    stats: mergeStatsRecords(base.stats, incoming.stats),
   };
 }
 

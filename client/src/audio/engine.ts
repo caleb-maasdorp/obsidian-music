@@ -21,6 +21,7 @@ import { apiJson, proxyUrl, resolveApiUrl } from '../api/base';
 import { useStore, type AppState, type PlayerState } from '../store';
 import type { BandSettings, Track } from '../types';
 import { getAudioBlob } from '../utils/idb';
+import { getCrossfadeSeconds } from '../utils/playback';
 
 const EQ_BANDS: Array<{ key: Exclude<keyof BandSettings, 'preamp'>; freq: number; type: BiquadFilterType }> = [
   { key: 'sixtyHz', freq: 60, type: 'lowshelf' },
@@ -39,11 +40,15 @@ interface LoadMeta {
 }
 
 let audio: HTMLAudioElement | null = null;
+let deckB: HTMLAudioElement | null = null;
+let deckBObjectUrl: string | null = null;
+const elementSources = new WeakMap<HTMLAudioElement, MediaElementAudioSourceNode>();
 let audioContext: AudioContext | null = null;
 let preampNode: GainNode | null = null;
 let compressorNode: DynamicsCompressorNode | null = null;
 let lowShelfNode: BiquadFilterNode | null = null;
 let filterNodes: BiquadFilterNode[] = [];
+let vocalSplitter: ChannelSplitterNode | null = null;
 let pendingSeekTo: number | null = null;
 let currentObjectUrl: string | null = null;
 let initialized = false;
@@ -53,11 +58,37 @@ let loadedKey = '';
 let lastNotifiedToken = -1;
 let lastMeta: LoadMeta | null = null;
 
+// ===== Dual-deck crossfade state =====
+
+let crossfadeActive = false;
+let crossfadeSeq = 0;
+let crossfadeTimer: ReturnType<typeof setInterval> | null = null;
+let crossfadeNextTrack: Track | null = null;
+let crossfadeStartedAt = 0;
+let crossfadeDurationMs = 0;
+let crossfadeTargetVolume = 1;
+let suppressLoadKey = '';
+let handoffPausing = false;
+
+// ===== Listening-time clock =====
+
+let statsTrack: Track | null = null;
+let statsLastMediaTime = 0;
+let statsPendingSeconds = 0;
+
 function dbToGain(db: number): number {
   return Math.pow(10, db / 20);
 }
 
 // ===== Web Audio 5-band EQ + preamp =====
+
+function connectElementToGraph(element: HTMLAudioElement): void {
+  if (!audioContext || !preampNode) return;
+  if (elementSources.has(element)) return;
+  const source = audioContext.createMediaElementSource(element);
+  source.connect(preampNode);
+  elementSources.set(element, source);
+}
 
 function ensureAudioGraph(): boolean {
   if (audioContext) return true;
@@ -70,10 +101,8 @@ function ensureAudioGraph(): boolean {
 
   try {
     const ctx = new Ctor();
-    const source = ctx.createMediaElementSource(audio);
     const preamp = ctx.createGain();
     preamp.gain.value = 1;
-    source.connect(preamp);
 
     // Studio Polish chain: transparent until enabled.
     const compressor = ctx.createDynamicsCompressor();
@@ -87,8 +116,29 @@ function ensureAudioGraph(): boolean {
     lowShelf.frequency.value = 120;
     lowShelf.Q.value = 0.7;
     lowShelf.gain.value = 0;
-    preamp.connect(compressor);
     compressor.connect(lowShelf);
+
+    // Karaoke center-channel cancel: L/R split, phase-invert the opposite
+    // channel and merge back so center-panned vocals cancel out.
+    const splitter = ctx.createChannelSplitter(2);
+    const merger = ctx.createChannelMerger(2);
+    const leftToLeft = ctx.createGain();
+    const rightToLeft = ctx.createGain();
+    const leftToRight = ctx.createGain();
+    const rightToRight = ctx.createGain();
+    leftToLeft.gain.value = 1;
+    rightToLeft.gain.value = -1;
+    leftToRight.gain.value = -1;
+    rightToRight.gain.value = 1;
+    splitter.connect(leftToLeft, 0);
+    splitter.connect(rightToLeft, 1);
+    splitter.connect(leftToRight, 0);
+    splitter.connect(rightToRight, 1);
+    leftToLeft.connect(merger, 0, 0);
+    rightToLeft.connect(merger, 0, 0);
+    leftToRight.connect(merger, 0, 1);
+    rightToRight.connect(merger, 0, 1);
+    merger.connect(compressor);
 
     let previous: AudioNode = lowShelf;
     const filters = EQ_BANDS.map((band) => {
@@ -108,6 +158,13 @@ function ensureAudioGraph(): boolean {
     compressorNode = compressor;
     lowShelfNode = lowShelf;
     filterNodes = filters;
+    vocalSplitter = splitter;
+
+    // Route every deck through the shared preamp (bypass path by default).
+    preamp.disconnect();
+    preamp.connect(compressor);
+    connectElementToGraph(audio);
+    if (deckB) connectElementToGraph(deckB);
     return true;
   } catch (error) {
     console.warn('[engine] Web Audio graph unavailable, continuing without EQ:', error);
@@ -116,20 +173,42 @@ function ensureAudioGraph(): boolean {
     compressorNode = null;
     lowShelfNode = null;
     filterNodes = [];
+    vocalSplitter = null;
     return false;
+  }
+}
+
+/** Rewires preamp -> compressor directly (bypass) or through the vocal reducer. */
+function routePreamp(vocal: boolean): void {
+  if (!preampNode) return;
+  try {
+    preampNode.disconnect();
+  } catch {
+    // Already disconnected.
+  }
+  if (vocal && vocalSplitter) {
+    preampNode.connect(vocalSplitter);
+  } else if (compressorNode) {
+    preampNode.connect(compressorNode);
   }
 }
 
 function applyDsp(): void {
   const state = useStore.getState();
-  const { eqEnabled, eqBands, studioPolish } = state.player;
-  const wantsDsp = eqEnabled || studioPolish;
+  const { eqEnabled, eqBands, studioPolish, vocalReducer } = state.player;
+  const wantsDsp = eqEnabled || studioPolish || vocalReducer;
 
   if (wantsDsp && !audioContext) {
     if (!ensureAudioGraph()) {
       if (eqEnabled) state.setEQEnabled(false);
       if (studioPolish) state.setStudioPolish(false);
-      state.notify('Web Audio enhancers are not supported in this browser.', 'error');
+      // Hardware-style bypass when Web Audio nodes can't be created (e.g. CORS-tainted media).
+      if (vocalReducer) {
+        state.setVocalReducer(false);
+        state.notify('Vocal Reducer is unavailable for this stream. Playing the original mix.', 'info');
+      } else {
+        state.notify('Web Audio enhancers are not supported in this browser.', 'error');
+      }
       return;
     }
   }
@@ -138,6 +217,7 @@ function applyDsp(): void {
   if (wantsDsp && audioContext.state === 'suspended') {
     void audioContext.resume().catch(() => undefined);
   }
+  routePreamp(vocalReducer);
   if (preampNode) preampNode.gain.value = eqEnabled ? dbToGain(eqBands.preamp) : 1;
   EQ_BANDS.forEach((band, index) => {
     const node = filterNodes[index];
@@ -330,6 +410,267 @@ async function loadTrack(track: Track, token: number): Promise<void> {
   }
 }
 
+// ===== Listening stats clock =====
+
+function flushListeningStats(): void {
+  if (statsTrack && statsPendingSeconds > 0.25) {
+    const seconds = Math.round(statsPendingSeconds * 10) / 10;
+    statsPendingSeconds = 0;
+    useStore.getState().addListeningTime(statsTrack, seconds);
+  }
+  statsPendingSeconds = 0;
+}
+
+// ===== Dual-deck crossfade =====
+
+function targetVolume(): number {
+  const player = useStore.getState().player;
+  return player.muted ? 0 : Math.min(1, Math.max(0, player.volume));
+}
+
+function clearCrossfadeTimer(): void {
+  if (crossfadeTimer) {
+    clearInterval(crossfadeTimer);
+    crossfadeTimer = null;
+  }
+}
+
+function revokeDeckBUrl(): void {
+  if (deckBObjectUrl) {
+    URL.revokeObjectURL(deckBObjectUrl);
+    deckBObjectUrl = null;
+  }
+}
+
+function stopDeckB(): void {
+  if (!deckB) return;
+  try {
+    deckB.pause();
+  } catch {
+    // Ignore pause races.
+  }
+  try {
+    deckB.removeAttribute('src');
+    deckB.load();
+  } catch {
+    // Ignore unload races.
+  }
+  revokeDeckBUrl();
+}
+
+function abortCrossfade(): void {
+  crossfadeSeq += 1;
+  clearCrossfadeTimer();
+  crossfadeActive = false;
+  crossfadeNextTrack = null;
+  if (deckB) {
+    try {
+      deckB.pause();
+      deckB.volume = targetVolume();
+    } catch {
+      // Ignore.
+    }
+  }
+  if (audio) audio.volume = targetVolume();
+}
+
+function ensureDeckB(): HTMLAudioElement | null {
+  if (deckB) return deckB;
+  if (typeof window === 'undefined') return null;
+  const element = new Audio();
+  element.preload = 'auto';
+  (element as HTMLAudioElement & { playsInline?: boolean }).playsInline = true;
+  deckB = element;
+  attachAudioEvents(element);
+  if (audioContext) {
+    try {
+      connectElementToGraph(element);
+    } catch {
+      // Deck B stays unprocessed; crossfade still works.
+    }
+  }
+  return element;
+}
+
+/** Loads and starts the upcoming deck at volume 0, then ramps both decks. */
+function startCrossfade(seconds: number, nextTrack: Track): void {
+  if (crossfadeActive || !audio) return;
+  const incoming = ensureDeckB();
+  if (!incoming) return;
+  if (document.hidden) return; // iOS 15.8 background audio: fall back to gapless normal transition.
+
+  crossfadeActive = true;
+  const seq = ++crossfadeSeq;
+  crossfadeNextTrack = nextTrack;
+  const outgoing = audio;
+  crossfadeTargetVolume = targetVolume();
+
+  void (async () => {
+    const resolved = await resolveCrossfadeSource(nextTrack);
+    if (seq !== crossfadeSeq || !crossfadeActive) {
+      if (resolved?.src.startsWith('blob:')) URL.revokeObjectURL(resolved.src);
+      return;
+    }
+    if (!resolved || document.hidden) {
+      if (resolved?.src.startsWith('blob:')) URL.revokeObjectURL(resolved.src);
+      crossfadeActive = false;
+      crossfadeNextTrack = null;
+      return;
+    }
+
+    revokeDeckBUrl();
+    if (resolved.src.startsWith('blob:')) deckBObjectUrl = resolved.src;
+    if (resolved.crossOrigin) {
+      incoming.crossOrigin = 'anonymous';
+    } else {
+      incoming.removeAttribute('crossorigin');
+    }
+    incoming.src = resolved.src;
+    incoming.volume = 0;
+    incoming.playbackRate = outgoing.playbackRate;
+    incoming.load();
+    try {
+      await incoming.play();
+    } catch (error) {
+      if (seq === crossfadeSeq && crossfadeActive && !(error instanceof DOMException && error.name === 'AbortError')) {
+        crossfadeActive = false;
+        crossfadeNextTrack = null;
+        stopDeckB();
+      }
+      return;
+    }
+    if (seq !== crossfadeSeq || !crossfadeActive) return;
+
+    crossfadeStartedAt = performance.now();
+    crossfadeDurationMs = Math.max(400, seconds * 1000);
+    clearCrossfadeTimer();
+    crossfadeTimer = setInterval(() => tickCrossfade(seq), 40);
+  })();
+}
+
+function tickCrossfade(seq: number): void {
+  if (seq !== crossfadeSeq || !crossfadeActive || !audio || !deckB) return;
+  const t = Math.min(1, Math.max(0, (performance.now() - crossfadeStartedAt) / crossfadeDurationMs));
+  const target = crossfadeTargetVolume;
+  audio.volume = Math.max(0, Math.min(1, target * Math.cos((t * Math.PI) / 2)));
+  deckB.volume = Math.max(0, Math.min(1, target * Math.sin((t * Math.PI) / 2)));
+  if (t >= 1 || audio.ended) completeHandoff();
+}
+
+/** Swaps the incoming deck into the primary slot once the fade finishes. */
+function completeHandoff(): void {
+  if (!crossfadeActive || !audio || !deckB) {
+    crossfadeActive = false;
+    clearCrossfadeTimer();
+    return;
+  }
+  const nextTrack = crossfadeNextTrack;
+  const outgoing = audio;
+  const incoming = deckB;
+  clearCrossfadeTimer();
+  crossfadeSeq += 1;
+  crossfadeActive = false;
+  crossfadeNextTrack = null;
+  if (!nextTrack) return;
+
+  flushListeningStats();
+  const target = crossfadeTargetVolume;
+  incoming.volume = target;
+
+  // Silence the outgoing deck before swapping so its pause event is ignored.
+  handoffPausing = true;
+  try {
+    outgoing.pause();
+  } catch {
+    // Ignore.
+  }
+  handoffPausing = false;
+  try {
+    outgoing.currentTime = 0;
+  } catch {
+    // Ignore.
+  }
+  outgoing.volume = target;
+
+  audio = incoming;
+  deckB = outgoing;
+  if (deckBObjectUrl) {
+    if (currentObjectUrl) URL.revokeObjectURL(currentObjectUrl);
+    currentObjectUrl = deckBObjectUrl;
+    deckBObjectUrl = null;
+  }
+  loading = false;
+  pendingSeekTo = null;
+
+  const before = useStore.getState();
+  const expectedKey = `${nextTrack.id}:${before.player.playNonce + 1}`;
+  suppressLoadKey = expectedKey;
+  statsTrack = nextTrack;
+  statsLastMediaTime = incoming.currentTime;
+  statsPendingSeconds = 0;
+
+  // Advance store without reloading: the incoming deck is already playing.
+  before.next(true);
+  const after = useStore.getState();
+  const actualKey = after.player.currentTrack
+    ? `${after.player.currentTrack.id}:${after.player.playNonce}`
+    : '';
+  if (actualKey !== expectedKey) {
+    suppressLoadKey = '';
+    loadedKey = '';
+    handleStoreChange(after, after);
+    return;
+  }
+  lastMeta = {
+    token: loadToken,
+    track: nextTrack,
+    usedDirect: false,
+    triedProxyFallback: false,
+    triedSourceFallback: false,
+  };
+  if (after.player.isPlaying && incoming.paused) safePlay();
+}
+
+function predictCrossfadeNextTrack(state: AppState): Track | null {
+  const { queue, queueIndex, shuffle, repeat, previewStopAt, abLoopStart } = state.player;
+  if (!queue.length || previewStopAt != null || abLoopStart != null) return null;
+  if (shuffle || repeat === 'one') return null;
+  if (queueIndex + 1 < queue.length) return queue[queueIndex + 1] ?? null;
+  if (repeat === 'all') return queue[0] ?? null;
+  return null;
+}
+
+async function resolveCrossfadeSource(
+  track: Track,
+): Promise<{ src: string; crossOrigin: boolean } | null> {
+  try {
+    const isLocalOrCached = track.source === 'local-device' || Boolean(track.offline);
+    if (isLocalOrCached) {
+      const stored = await getAudioBlob(track.id);
+      if (stored) return { src: URL.createObjectURL(stored.blob), crossOrigin: false };
+      if (!track.audioUrl) return null;
+    }
+    let audioUrl = track.audioUrl;
+    if (!audioUrl) {
+      audioUrl = (await resolveFallbackStream(track)) ?? undefined;
+      if (!audioUrl) return null;
+    }
+    const isSubsonic = track.source === 'subsonic' || track.source === 'navidrome';
+    if (isSubsonic) return { src: audioUrl, crossOrigin: true };
+    if (track.source === 'soundcloud' || track.source === 'audiomack') {
+      const resolved = resolveApiUrl(audioUrl);
+      const crossOrigin = /^https?:\/\//i.test(resolved) && !resolved.startsWith(window.location.origin);
+      return { src: resolved, crossOrigin };
+    }
+    if (/^\/api\//.test(audioUrl) || /^https?:\/\/[^/]+\/api\//i.test(audioUrl)) {
+      return { src: resolveApiUrl(audioUrl), crossOrigin: false };
+    }
+    return { src: proxyUrl(audioUrl), crossOrigin: false };
+  } catch {
+    return null;
+  }
+}
+
 // ===== MediaSession =====
 
 function updateMediaSession(track: Track | null): void {
@@ -417,6 +758,7 @@ function setupMediaSession(): void {
 
 function attachAudioEvents(element: HTMLAudioElement): void {
   element.addEventListener('loadedmetadata', () => {
+    if (element !== audio) return;
     loading = false;
     if (Number.isFinite(element.duration) && element.duration > 0) {
       useStore.getState().setDuration(element.duration);
@@ -436,18 +778,50 @@ function attachAudioEvents(element: HTMLAudioElement): void {
   });
 
   element.addEventListener('durationchange', () => {
+    if (element !== audio) return;
     if (Number.isFinite(element.duration) && element.duration > 0) {
       useStore.getState().setDuration(element.duration);
     }
   });
 
   element.addEventListener('canplay', () => {
+    if (element !== audio) return;
     loading = false;
   });
 
   element.addEventListener('timeupdate', () => {
+    if (element !== audio) return;
     const state = useStore.getState();
     const p = state.player;
+
+    // Accumulate real listening time for the Replay stats dashboard.
+    if (!element.seeking && p.isPlaying && statsTrack) {
+      const delta = element.currentTime - statsLastMediaTime;
+      if (delta > 0 && delta < 2.5) {
+        statsPendingSeconds += delta;
+        if (statsPendingSeconds >= 5) flushListeningStats();
+      }
+      statsLastMediaTime = element.currentTime;
+    } else if (element.seeking) {
+      statsLastMediaTime = element.currentTime;
+    }
+
+    // Dual-deck crossfade: start blending the predicted next track just before the end.
+    const crossfadeSeconds = getCrossfadeSeconds();
+    if (
+      crossfadeSeconds > 0 &&
+      !crossfadeActive &&
+      !document.hidden &&
+      !element.paused &&
+      Number.isFinite(element.duration) &&
+      element.duration > 0
+    ) {
+      const remaining = element.duration - element.currentTime;
+      const nextTrack = predictCrossfadeNextTrack(state);
+      if (nextTrack && remaining <= crossfadeSeconds && remaining > 0.3) {
+        startCrossfade(Math.min(crossfadeSeconds, Math.max(0.4, remaining)), nextTrack);
+      }
+    }
 
     // A-B section loop (enforced in the engine so it keeps working across UI modes).
     if (
@@ -481,21 +855,34 @@ function attachAudioEvents(element: HTMLAudioElement): void {
   });
 
   element.addEventListener('ended', () => {
-    useStore.getState().next(true);
+    if (element === audio) {
+      if (crossfadeActive) {
+        completeHandoff();
+        return;
+      }
+      useStore.getState().next(true);
+      return;
+    }
+    if (crossfadeActive && element === deckB) completeHandoff();
   });
 
   element.addEventListener('play', () => {
+    if (element !== audio) return;
     if (loading) return;
     useStore.getState().setPlaying(true);
   });
 
   element.addEventListener('pause', () => {
+    if (element !== audio) return;
+    if (handoffPausing) return;
     if (loading) return;
     if (element.ended) return;
+    flushListeningStats();
     useStore.getState().setPlaying(false);
   });
 
   element.addEventListener('error', () => {
+    if (element !== audio) return;
     const meta = lastMeta;
     if (!meta || meta.token !== loadToken) return;
 
@@ -562,7 +949,26 @@ function handleStoreChange(state: AppState, prev: AppState): void {
     loadToken += 1;
     lastNotifiedToken = -1;
     lastMeta = null;
+
+    // Crossfade handoff: the incoming deck is already playing the new track,
+    // so skip the normal reload path entirely.
+    if (suppressLoadKey && key === suppressLoadKey) {
+      suppressLoadKey = '';
+      statsTrack = track;
+      statsLastMediaTime = audio.currentTime;
+      statsPendingSeconds = 0;
+      updateMediaSession(track);
+      if (track && player.isPlaying) useStore.getState().recordPlay(track);
+      return;
+    }
+
+    if (crossfadeActive) abortCrossfade();
+    flushListeningStats();
+    statsTrack = track;
+    statsLastMediaTime = 0;
+    statsPendingSeconds = 0;
     updateMediaSession(track);
+    if (track && player.isPlaying) useStore.getState().recordPlay(track);
 
     if (!track) {
       loading = false;
@@ -579,23 +985,30 @@ function handleStoreChange(state: AppState, prev: AppState): void {
   } else if (player.isPlaying !== prevPlayer.isPlaying) {
     if (player.isPlaying) {
       if (audio.getAttribute('src')) {
-        if (player.eqEnabled || player.studioPolish) applyDsp();
+        if (player.eqEnabled || player.studioPolish || player.vocalReducer) applyDsp();
         safePlay();
       }
     } else {
+      flushListeningStats();
+      if (crossfadeActive) abortCrossfade();
       audio.pause();
     }
   }
 
   if (player.volume !== prevPlayer.volume || player.muted !== prevPlayer.muted) {
-    audio.volume = player.muted ? 0 : Math.min(1, Math.max(0, player.volume));
+    if (!crossfadeActive) {
+      audio.volume = player.muted ? 0 : Math.min(1, Math.max(0, player.volume));
+    }
+    if (deckB) deckB.playbackRate = audio.playbackRate;
   }
 
   if (player.tempo !== prevPlayer.tempo) {
     audio.playbackRate = Math.min(1.5, Math.max(0.75, player.tempo));
+    if (deckB) deckB.playbackRate = audio.playbackRate;
   }
 
   if (player.seekNonce !== prevPlayer.seekNonce) {
+    if (crossfadeActive) abortCrossfade();
     const target = Math.min(
       player.currentTime,
       Number.isFinite(audio.duration) && audio.duration > 0 ? audio.duration : player.currentTime,
@@ -612,9 +1025,10 @@ function handleStoreChange(state: AppState, prev: AppState): void {
   if (
     player.eqEnabled !== prevPlayer.eqEnabled ||
     player.eqBands !== prevPlayer.eqBands ||
-    player.studioPolish !== prevPlayer.studioPolish
+    player.studioPolish !== prevPlayer.studioPolish ||
+    player.vocalReducer !== prevPlayer.vocalReducer
   ) {
-    const wantsDsp = player.eqEnabled || player.studioPolish;
+    const wantsDsp = player.eqEnabled || player.studioPolish || player.vocalReducer;
     // Build the graph lazily on the first enhancer toggle; transparent values bypass it instantly.
     if (wantsDsp || audioContext) applyDsp();
   }
@@ -648,6 +1062,20 @@ export function initAudioEngine(): void {
   setupMediaSession();
 
   useStore.subscribe((state, prev) => handleStoreChange(state, prev));
+
+  if (typeof window !== 'undefined') {
+    // Pause/stop crossfade work when the tab is backgrounded (iOS keeps native
+    // gapless playback on the single primary deck instead of Web Audio ramps).
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden && crossfadeActive) abortCrossfade();
+      if (document.hidden) {
+        statsPendingSeconds = 0;
+      }
+    });
+    window.addEventListener('pagehide', () => {
+      flushListeningStats();
+    });
+  }
 
   // Load a persisted track paused so the player bar shows artwork/duration and play works immediately.
   const snapshot = useStore.getState();

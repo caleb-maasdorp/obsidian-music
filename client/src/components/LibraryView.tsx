@@ -1,5 +1,6 @@
 import { useCallback, useMemo, useRef, useState, type DragEvent } from 'react';
 import {
+  Activity,
   ArrowDownUp,
   Check,
   Disc3,
@@ -20,6 +21,7 @@ import { cx } from '../utils/format';
 import { importLocalFiles } from '../utils/import';
 import { savedAlbumToCatalogAlbum } from '../utils/savedAlbums';
 import { Cover, EmptyState, SectionCard } from './common';
+import { StatsModal } from './StatsModal';
 import { TrackRow } from './TrackRow';
 
 type SortKey = 'added' | 'title' | 'artist' | 'album' | 'duration';
@@ -146,6 +148,7 @@ export function LibraryView() {
 
   const [search, setSearch] = useState('');
   const [sort, setSort] = useState<SortKey>('added');
+  const [showStats, setShowStats] = useState(false);
   const [importing, setImporting] = useState<{ done: number; total: number; current: string } | null>(null);
   const [playingAlbumId, setPlayingAlbumId] = useState<string | null>(null);
   const [dragging, setDragging] = useState(false);
@@ -337,7 +340,16 @@ export function LibraryView() {
           {library.length} track{library.length === 1 ? '' : 's'} &middot; {savedAlbums.length} saved album
           {savedAlbums.length === 1 ? '' : 's'} &middot; {offlineCount} saved offline
         </p>
+        <button
+          type="button"
+          className="btn btn-secondary btn-sm sm:ml-auto"
+          onClick={() => setShowStats(true)}
+        >
+          <Activity size={14} /> Replay &amp; Stats
+        </button>
       </div>
+
+      <StatsModal open={showStats} onClose={() => setShowStats(false)} />
 
       {importing ? (
         <SectionCard className="mb-4">

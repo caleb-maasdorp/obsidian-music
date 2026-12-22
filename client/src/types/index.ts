@@ -207,6 +207,38 @@ export interface SavedAlbum {
 /** Filter selected in the Library view (shared with the sidebar). */
 export type LibraryFilter = 'all' | 'albums' | 'liked' | 'offline';
 
+/** Per-track listening statistics used by the Replay dashboard. */
+export interface TrackListeningStat {
+  trackId: string;
+  title: string;
+  artist: string;
+  album: string;
+  coverArt: string;
+  genre?: string;
+  source: SourceAdapterType;
+  plays: number;
+  /** Total seconds listened to this track. */
+  seconds: number;
+  lastPlayedAt: number;
+}
+
+/** Per-artist aggregate listening statistics. */
+export interface ArtistListeningStat {
+  name: string;
+  plays: number;
+  seconds: number;
+  coverArt?: string;
+}
+
+/** Aggregate listening stats persisted to localStorage and synced via QR. */
+export interface ListeningStats {
+  totalSeconds: number;
+  totalPlays: number;
+  tracks: Record<string, TrackListeningStat>;
+  artists: Record<string, ArtistListeningStat>;
+  updatedAt: number;
+}
+
 /** iTunes enrichment payload used by the full-screen player metadata pill. */
 export interface EnrichedMetadata {
   enriched: boolean;

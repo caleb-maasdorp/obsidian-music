@@ -16,6 +16,7 @@ import {
   Settings,
   SlidersHorizontal,
   Trash2,
+  Waves,
 } from 'lucide-react';
 import { getHealth } from '../api/ai';
 import { getErrorMessage } from '../api/base';
@@ -23,6 +24,7 @@ import { useStore } from '../store';
 import type { HealthResponse, ThemeId } from '../types';
 import { formatBytes, cx } from '../utils/format';
 import { clearAudioStore, getAudioStats } from '../utils/idb';
+import { getCrossfadeSeconds, MAX_CROSSFADE_SECONDS, setCrossfadeSeconds } from '../utils/playback';
 import { SectionCard } from './common';
 import { SyncModal } from './SyncModal';
 
@@ -64,6 +66,12 @@ export function SettingsView() {
   const [busy, setBusy] = useState(false);
 
   const [showSyncModal, setShowSyncModal] = useState(false);
+  const [crossfadeSeconds, setCrossfadeState] = useState<number>(() => getCrossfadeSeconds());
+
+  const handleCrossfadeChange = (value: number) => {
+    const next = setCrossfadeSeconds(value);
+    setCrossfadeState(next);
+  };
 
   const refreshHealth = useCallback(async () => {
     setHealthLoading(true);
@@ -262,6 +270,43 @@ export function SettingsView() {
             >
               <SlidersHorizontal size={15} /> Open equalizer
             </button>
+          </div>
+        </SectionCard>
+
+        {/* ===== Playback ===== */}
+        <SectionCard>
+          <div className="mb-3 flex items-center gap-2.5">
+            <Waves size={18} className="text-[var(--accent)]" />
+            <h2 className="text-base font-bold">Playback</h2>
+          </div>
+          <p className="text-sm leading-relaxed text-[var(--text-muted)]">
+            Blend the end of each track into the next with a smooth dual-deck crossfade. Turned off by default;
+            mobile background playback falls back to native gapless transitions.
+          </p>
+          <div className="mt-4 rounded-xl bg-[var(--surface-2)] p-3.5">
+            <div className="flex items-center justify-between gap-3">
+              <label htmlFor="crossfade-slider" className="text-sm font-semibold">
+                Crossfade
+              </label>
+              <span className="chip chip-static tabular-nums">
+                {crossfadeSeconds <= 0 ? 'Off' : `${crossfadeSeconds}s`}
+              </span>
+            </div>
+            <input
+              id="crossfade-slider"
+              type="range"
+              min={0}
+              max={MAX_CROSSFADE_SECONDS}
+              step={0.5}
+              value={crossfadeSeconds}
+              onChange={(event) => handleCrossfadeChange(Number(event.target.value))}
+              className="mt-3 w-full accent-[var(--accent)]"
+              aria-valuetext={crossfadeSeconds <= 0 ? 'Off' : `${crossfadeSeconds} seconds`}
+            />
+            <div className="mt-1 flex justify-between text-[10px] text-[var(--text-faint)]">
+              <span>Off</span>
+              <span>{MAX_CROSSFADE_SECONDS}s</span>
+            </div>
           </div>
         </SectionCard>
 

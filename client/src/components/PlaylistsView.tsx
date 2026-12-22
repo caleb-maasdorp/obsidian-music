@@ -1,14 +1,18 @@
 import {
   ArrowLeft,
+  Camera,
   Check,
   CircleAlert,
+  Clock,
   Download,
   FileAudio,
+  Flame,
   Heart,
   Link2,
   ListMusic,
   ListPlus,
   Loader2,
+  Pencil,
   Play,
   Plus,
   Search,
@@ -17,13 +21,15 @@ import {
   Upload,
   Zap,
 } from 'lucide-react';
-import { useState, useRef, useMemo, type FormEvent } from 'react';
+import { useEffect, useState, useRef, useMemo, type FormEvent } from 'react';
 import { generateAiPlaylist, matchSpotifyEntry } from '../api/ai';
 import { getErrorMessage } from '../api/base';
 import { useStore } from '../store';
 import type { SpotifyEntry, Track } from '../types';
 import { downloadPlaylistFiles } from '../utils/downloads';
 import { cx, normalizeForSearch } from '../utils/format';
+import { getAudioKeys } from '../utils/idb';
+import { fileToCompressedDataUrl } from '../utils/image';
 import { parseSpotifyExport } from '../utils/spotify';
 import { Cover, EmptyState, PageHeader, SectionCard } from './common';
 import { TrackRow } from './TrackRow';
@@ -34,6 +40,15 @@ interface MatchProgress {
   current: string;
 }
 
+type SmartPlaylistId = 'heavy' | 'recent' | 'offline';
+
+interface SmartPlaylist {
+  id: SmartPlaylistId;
+  title: string;
+  description: string;
+  tracks: Track[];
+}
+
 export function PlaylistsView() {
   const library = useStore((state) => state.library);
   const playlists = useStore((state) => state.playlists);
@@ -42,12 +57,33 @@ export function PlaylistsView() {
   const updatePlaylist = useStore((state) => state.updatePlaylist);
   const deletePlaylist = useStore((state) => state.deletePlaylist);
   const playPlaylist = useStore((state) => state.playPlaylist);
+  const playQueue = useStore((state) => state.playQueue);
   const addToQueue = useStore((state) => state.addToQueue);
   const playNext = useStore((state) => state.playNext);
+  const stats = useStore((state) => state.stats);
   const notify = useStore((state) => state.notify);
 
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [selectedSmart, setSelectedSmart] = useState<SmartPlaylistId | null>(null);
   const [panel, setPanel] = useState<'none' | 'ai' | 'recover' | 'manual'>('none');
+
+  // Custom cover + inline title/description editing
+  const coverInputRef = useRef<HTMLInputElement | null>(null);
+  const [coverBusy, setCoverBusy] = useState(false);
+  const [editingField, setEditingField] = useState<'title' | 'description' | null>(null);
+  const [editDraft, setEditDraft] = useState('');
+
+  // Offline-ready: ids currently stored in IndexedDB's audio object store
+  const [offlineKeys, setOfflineKeys] = useState<Set<string>>(() => new Set());
+  useEffect(() => {
+    let cancelled = false;
+    void getAudioKeys().then((keys) => {
+      if (!cancelled) setOfflineKeys(new Set(keys));
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [library.length, playlists.length]);
 
   // AI generator state
   const [aiPrompt, setAiPrompt] = useState('');
@@ -101,6 +137,45 @@ export function PlaylistsView() {
     if (!playlist?.entries || !playlist.matchedIds) return [];
     return playlist.entries.filter((_, index) => !playlist.matchedIds?.[index]);
   }, [playlist]);
+
+  const smartPlaylists = useMemo<SmartPlaylist[]>(() => {
+    const heavyIds = Object.values(stats.tracks)
+      .filter((stat) => stat.plays > 0)
+      .sort((a, b) => b.plays - a.plays || b.seconds - a.seconds || b.lastPlayedAt - a.lastPlayedAt)
+      .map((stat) => stat.trackId);
+    const heavyTracks = heavyIds
+      .map((id) => libraryById.get(id))
+      .filter((track): track is Track => Boolean(track))
+      .slice(0, 25);
+    const recentTracks = [...library].sort((a, b) => b.addedAt - a.addedAt).slice(0, 25);
+    const offlineTracks = library.filter(
+      (track) => track.source === 'local-device' || Boolean(track.offline) || offlineKeys.has(track.id),
+    );
+    return [
+      {
+        id: 'heavy',
+        title: 'Heavy Rotation',
+        description: 'Your top 25 most-played tracks.',
+        tracks: heavyTracks,
+      },
+      {
+        id: 'recent',
+        title: 'Recently Added',
+        description: 'The last 25 tracks added to your library.',
+        tracks: recentTracks,
+      },
+      {
+        id: 'offline',
+        title: 'Offline Ready',
+        description: 'Every track cached on this device in IndexedDB.',
+        tracks: offlineTracks,
+      },
+    ];
+  }, [stats.tracks, library, libraryById, offlineKeys]);
+
+  const activeSmart = selectedSmart
+    ? smartPlaylists.find((item) => item.id === selectedSmart) ?? null
+    : null;
 
   const manualPreview = useMemo(() => {
     const query = normalizeForSearch(manualSearch.trim());
@@ -335,6 +410,42 @@ export function PlaylistsView() {
     updatePlaylist(playlist.id, { trackIds: playlist.trackIds.filter((id) => id !== trackId) });
   };
 
+  const handleCoverFile = async (file: File) => {
+    if (!playlist) return;
+    setCoverBusy(true);
+    try {
+      const dataUrl = await fileToCompressedDataUrl(file, { size: 512, quality: 0.82 });
+      updatePlaylist(playlist.id, { coverArt: dataUrl });
+      notify('Playlist cover updated.', 'success');
+    } catch (error) {
+      notify(getErrorMessage(error), 'error');
+    } finally {
+      setCoverBusy(false);
+    }
+  };
+
+  const startEditing = (field: 'title' | 'description') => {
+    if (!playlist) return;
+    setEditingField(field);
+    setEditDraft(field === 'title' ? playlist.title : playlist.description);
+  };
+
+  const commitEditing = () => {
+    if (!playlist || !editingField) return;
+    const trimmed = editDraft.trim();
+    if (editingField === 'title') {
+      if (trimmed && trimmed !== playlist.title) {
+        updatePlaylist(playlist.id, { title: trimmed });
+        notify('Playlist title updated.', 'success');
+      }
+    } else if (trimmed !== playlist.description) {
+      updatePlaylist(playlist.id, { description: trimmed });
+      notify('Playlist description updated.', 'success');
+    }
+    setEditingField(null);
+    setEditDraft('');
+  };
+
   const toggleManual = (trackId: string) => {
     setManualSelection((prev) => {
       const next = new Set(prev);
@@ -345,6 +456,101 @@ export function PlaylistsView() {
   };
 
   // ===== Detail view =====
+
+  if (activeSmart) {
+    const smartTracks = activeSmart.tracks;
+    const totalDuration = smartTracks.reduce((sum, track) => sum + (track.duration || 0), 0);
+    const minutes = Math.round(totalDuration / 60);
+    return (
+      <div>
+        <button
+          type="button"
+          className="btn btn-ghost btn-sm mb-4 -ml-2"
+          onClick={() => setSelectedSmart(null)}
+        >
+          <ArrowLeft size={15} /> All playlists
+        </button>
+
+        <div className="card mb-5 flex flex-col gap-5 p-5 sm:flex-row sm:items-end sm:p-6">
+          <div className="relative h-36 w-36 flex-shrink-0 overflow-hidden rounded-2xl bg-gradient-to-br from-[var(--accent)]/30 via-black/40 to-black/70 shadow-xl">
+            {smartTracks[0] ? (
+              <Cover
+                src={smartTracks[0].coverArt}
+                alt={activeSmart.title}
+                rounded="rounded-2xl"
+                className="h-36 w-36"
+              />
+            ) : (
+              <div className="flex h-full w-full items-center justify-center text-[var(--accent)]">
+                {activeSmart.id === 'heavy' ? (
+                  <Flame size={42} />
+                ) : activeSmart.id === 'recent' ? (
+                  <Clock size={42} />
+                ) : (
+                  <Download size={42} />
+                )}
+              </div>
+            )}
+          </div>
+          <div className="min-w-0 flex-1">
+            <p className="flex items-center gap-1.5 text-[10.5px] font-bold uppercase tracking-[0.16em] text-[var(--accent)]">
+              <Sparkles size={12} /> Smart playlist
+            </p>
+            <h1 className="mt-1 break-words text-2xl font-extrabold tracking-tight sm:text-3xl">
+              {activeSmart.title}
+            </h1>
+            <p className="mt-2 max-w-2xl text-sm leading-relaxed text-[var(--text-muted)]">
+              {activeSmart.description}
+            </p>
+            <p className="mt-2 text-xs text-[var(--text-muted)]">
+              {smartTracks.length} track{smartTracks.length === 1 ? '' : 's'}
+              {minutes > 0 ? ` \u00b7 about ${minutes} min` : ''}
+            </p>
+            <div className="mt-4 flex flex-wrap gap-2">
+              <button
+                type="button"
+                className="btn btn-primary"
+                disabled={smartTracks.length === 0}
+                onClick={() => playQueue(smartTracks, 0)}
+              >
+                <Play size={16} fill="currentColor" /> Play
+              </button>
+              <button
+                type="button"
+                className="btn btn-sm btn-secondary"
+                disabled={smartTracks.length === 0}
+                onClick={() => addToQueue(smartTracks)}
+              >
+                <Plus size={13} /> Queue
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <SectionCard className="p-2 sm:p-3">
+          {smartTracks.length === 0 ? (
+            <EmptyState
+              icon={<ListPlus size={26} />}
+              title="Nothing here yet"
+              description={
+                activeSmart.id === 'heavy'
+                  ? 'Play tracks from your library and your most-replayed picks will gather here automatically.'
+                  : activeSmart.id === 'recent'
+                    ? 'Tracks you add to your library will appear here, newest first.'
+                    : 'Download or cache tracks for offline listening and they will show up here.'
+              }
+            />
+          ) : (
+            <div className="stagger-list flex flex-col gap-0.5">
+              {smartTracks.map((track, index) => (
+                <TrackRow key={track.id} track={track} index={index} context={smartTracks} />
+              ))}
+            </div>
+          )}
+        </SectionCard>
+      </div>
+    );
+  }
 
   if (playlist) {
     const totalDuration = playlistTracks.reduce((sum, track) => sum + (track.duration || 0), 0);
@@ -360,10 +566,10 @@ export function PlaylistsView() {
         </button>
 
         <div className="card mb-5 flex flex-col gap-5 p-5 sm:flex-col sm:p-6">
-          <div className="relative h-36 w-36 flex-shrink-0 overflow-hidden rounded-2xl bg-[var(--surface-2)] shadow-xl">
-            {playlistTracks[0] ? (
+          <div className="group relative h-36 w-36 flex-shrink-0 overflow-hidden rounded-2xl bg-[var(--surface-2)] shadow-xl">
+            {playlistTracks[0] || playlist.coverArt ? (
               <Cover
-                src={playlist.coverArt || playlistTracks[0].coverArt}
+                src={playlist.coverArt || playlistTracks[0]?.coverArt}
                 alt={playlist.title}
                 rounded="rounded-2xl"
                 className="h-36 w-36"
@@ -373,6 +579,28 @@ export function PlaylistsView() {
                 <ListMusic size={42} />
               </div>
             )}
+            <input
+              type="file"
+              ref={coverInputRef}
+              accept="image/*"
+              className="hidden"
+              onChange={(event) => {
+                const file = event.target.files?.[0];
+                if (file) void handleCoverFile(file);
+                event.target.value = '';
+              }}
+            />
+            <button
+              type="button"
+              disabled={coverBusy}
+              onClick={() => coverInputRef.current?.click()}
+              aria-label="Upload custom playlist cover"
+              title="Upload custom cover"
+              className="absolute inset-x-0 bottom-0 flex items-center justify-center gap-1.5 bg-black/65 px-2 py-2 text-[11px] font-semibold text-white opacity-100 backdrop-blur transition-opacity hover:bg-black/80 sm:opacity-0 sm:group-hover:opacity-100 sm:focus-visible:opacity-100"
+            >
+              {coverBusy ? <Loader2 size={13} className="animate-spin" /> : <Camera size={13} />}
+              {coverBusy ? 'Saving...' : 'Change cover'}
+            </button>
           </div>
           <div className="min-w-0 flex-1">
             <p className="text-[10.5px] font-bold uppercase tracking-[0.16em] text-[var(--accent)]">
@@ -382,14 +610,72 @@ export function PlaylistsView() {
                   ? 'Recovered Spotify playlist'
                   : 'Playlist'}
             </p>
-            <h1 className="mt-1 break-words text-2xl font-extrabold tracking-tight sm:text-3xl">
-              {playlist.title}
-            </h1>
-            {playlist.description ? (
-              <p className="mt-2 max-w-2xl text-sm leading-relaxed text-[var(--text-muted)]">
-                {playlist.description}
-              </p>
-            ) : null}
+            {editingField === 'title' ? (
+              <input
+                autoFocus
+                className="input mt-1 max-w-xl text-2xl font-extrabold tracking-tight"
+                value={editDraft}
+                onChange={(event) => setEditDraft(event.target.value)}
+                onBlur={commitEditing}
+                onKeyDown={(event) => {
+                  if (event.key === 'Enter') {
+                    event.preventDefault();
+                    commitEditing();
+                  } else if (event.key === 'Escape') {
+                    setEditingField(null);
+                    setEditDraft('');
+                  }
+                }}
+                aria-label="Edit playlist title"
+              />
+            ) : (
+              <button
+                type="button"
+                onClick={() => startEditing('title')}
+                title="Click to edit title"
+                className="group/title mt-1 flex max-w-full items-center gap-2 text-left"
+              >
+                <h1 className="break-words text-2xl font-extrabold tracking-tight sm:text-3xl">
+                  {playlist.title}
+                </h1>
+                <Pencil size={15} className="flex-shrink-0 text-[var(--text-faint)] opacity-0 transition-opacity group-hover/title:opacity-100" />
+              </button>
+            )}
+            {editingField === 'description' ? (
+              <textarea
+                autoFocus
+                className="input mt-2 max-w-2xl text-sm leading-relaxed"
+                rows={2}
+                value={editDraft}
+                onChange={(event) => setEditDraft(event.target.value)}
+                onBlur={commitEditing}
+                onKeyDown={(event) => {
+                  if (event.key === 'Escape') {
+                    setEditingField(null);
+                    setEditDraft('');
+                  }
+                }}
+                placeholder="Add a description for this playlist..."
+                aria-label="Edit playlist description"
+              />
+            ) : (
+              <button
+                type="button"
+                onClick={() => startEditing('description')}
+                title="Click to edit description"
+                className="group/desc mt-2 flex max-w-2xl items-start gap-2 text-left"
+              >
+                <p
+                  className={cx(
+                    'text-sm leading-relaxed',
+                    playlist.description ? 'text-[var(--text-muted)]' : 'italic text-[var(--text-faint)]',
+                  )}
+                >
+                  {playlist.description || 'Add a description...'}
+                </p>
+                <Pencil size={13} className="mt-1 flex-shrink-0 text-[var(--text-faint)] opacity-0 transition-opacity group-hover/desc:opacity-100" />
+              </button>
+            )}
             <p className="mt-2 text-xs text-[var(--text-muted)]">
               {playlistTracks.length} track{playlistTracks.length === 1 ? '' : 's'}
               {minutes > 0 ? ` \u00b7 about ${minutes} min` : ''}
@@ -540,6 +826,79 @@ export function PlaylistsView() {
           </>
         }
       />
+
+      {/* ===== Smart playlists ===== */}
+      <section className="mb-6">
+        <div className="mb-3 flex items-end justify-between gap-3">
+          <div>
+            <h2 className="text-base font-bold tracking-tight">Smart Playlists</h2>
+            <p className="text-xs text-[var(--text-muted)]">Auto-updating mixes built from your listening and library.</p>
+          </div>
+        </div>
+        <div className="grid gap-3 sm:grid-cols-3">
+          {smartPlaylists.map((smart) => {
+            const first = smart.tracks[0];
+            return (
+              <div key={smart.id} className="card group flex gap-3.5 p-3.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSelectedSmart(smart.id);
+                    setSelectedId(null);
+                  }}
+                  className="relative h-16 w-16 flex-shrink-0 overflow-hidden rounded-2xl bg-gradient-to-br from-[var(--accent)]/25 via-black/40 to-black/70"
+                  aria-label={`Open smart playlist ${smart.title}`}
+                >
+                  {first ? (
+                    <Cover src={first.coverArt} alt={smart.title} rounded="rounded-2xl" className="h-16 w-16" />
+                  ) : (
+                    <span className="flex h-full w-full items-center justify-center text-[var(--accent)]">
+                      {smart.id === 'heavy' ? (
+                        <Flame size={24} />
+                      ) : smart.id === 'recent' ? (
+                        <Clock size={24} />
+                      ) : (
+                        <Download size={24} />
+                      )}
+                    </span>
+                  )}
+                  <span className="absolute inset-0 flex items-center justify-center bg-black/45 opacity-0 transition-opacity group-hover:opacity-100">
+                    <Play size={18} fill="currentColor" className="text-white" />
+                  </span>
+                </button>
+                <div className="flex min-w-0 flex-1 flex-col">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSelectedSmart(smart.id);
+                      setSelectedId(null);
+                    }}
+                    className="min-w-0 text-left"
+                  >
+                    <p className="flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider text-[var(--accent)]">
+                      <Sparkles size={10} /> Smart
+                    </p>
+                    <p className="truncate text-[14px] font-bold leading-snug">{smart.title}</p>
+                    <p className="mt-0.5 truncate text-[11px] text-[var(--text-muted)]">
+                      {smart.tracks.length} track{smart.tracks.length === 1 ? '' : 's'} &middot; {smart.description}
+                    </p>
+                  </button>
+                  <div className="mt-auto flex items-center gap-1 pt-1.5">
+                    <button
+                      type="button"
+                      className="btn btn-sm btn-primary"
+                      disabled={smart.tracks.length === 0}
+                      onClick={() => playQueue(smart.tracks, 0)}
+                    >
+                      <Play size={12} fill="currentColor" /> Play
+                    </button>
+                  </div>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </section>
 
       {/* ===== AI generator panel ===== */}
       {panel === 'ai' ? (
@@ -974,7 +1333,10 @@ export function PlaylistsView() {
               <div key={item.id} className="card group flex gap-4 p-4">
                 <button
                   type="button"
-                  onClick={() => setSelectedId(item.id)}
+                  onClick={() => {
+                    setSelectedId(item.id);
+                    setSelectedSmart(null);
+                  }}
                   className="relative h-20 w-20 flex-shrink-0 overflow-hidden rounded-2xl"
                   aria-label={`Open playlist ${item.title}`}
                 >
@@ -990,7 +1352,14 @@ export function PlaylistsView() {
                   </span>
                 </button>
                 <div className="flex min-w-0 flex-1 flex-col">
-                  <button type="button" onClick={() => setSelectedId(item.id)} className="min-w-0 text-left">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSelectedId(item.id);
+                      setSelectedSmart(null);
+                    }}
+                    className="min-w-0 text-left"
+                  >
                     <p className="text-[10px] font-bold uppercase tracking-wider text-[var(--accent)]">
                       {item.source === 'ai' ? 'AI Mix' : item.source === 'imported' ? 'Recovered' : 'Playlist'}
                     </p>

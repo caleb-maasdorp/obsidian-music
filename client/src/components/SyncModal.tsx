@@ -16,6 +16,7 @@ import {
 } from '../api/sync';
 import { useStore } from '../store';
 import { savedAlbumToCatalogAlbum } from '../utils/savedAlbums';
+import { normalizeListeningStats } from '../utils/stats';
 import { loadTaste, mergeTaste } from '../utils/taste';
 
 const MANUAL_MAX_ATTEMPTS = 3;
@@ -49,6 +50,9 @@ function applySyncToStore(state: SyncState): void {
       album: savedAlbumToCatalogAlbum(album),
       tracks: Array.isArray(album.tracks) ? album.tracks : [],
     });
+  }
+  if (state.stats) {
+    store.mergeStats(normalizeListeningStats(state.stats));
   }
 }
 
@@ -84,6 +88,7 @@ export function SyncModal({
       listeningHistory: taste.listeningHistory,
       tasteDNA: {},
       savedAlbums: store.savedAlbums,
+      stats: store.stats,
     });
   }, []);
 

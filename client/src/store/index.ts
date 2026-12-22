@@ -14,6 +14,7 @@ import type {
   CatalogAlbum,
   CatalogTrack,
   LibraryFilter,
+  ListeningStats,
   Playlist,
   RepeatMode,
   SavedAlbum,
@@ -25,6 +26,12 @@ import type {
   ViewId,
 } from '../types';
 import { resolveApiUrl } from '../api/base';
+import {
+  loadListeningStats,
+  mergeListeningStats,
+  normalizeListeningStats,
+  persistListeningStats,
+} from '../utils/stats';
 import { DEFAULT_API_SETTINGS, loadApiSettings, saveApiSettings } from '../utils/apiSettings';
 import { clamp, uid } from '../utils/format';
 import { idbStorage } from '../utils/idb';
@@ -56,6 +63,8 @@ export interface PlayerState {
   seekNonce: number;
   /** Studio Polish: Web Audio compressor + warm low-end filter enhancer. */
   studioPolish: boolean;
+  /** Center-channel vocal reducer (Apple Music "Sing") for karaoke. */
+  vocalReducer: boolean;
   /** A-B section loop points in seconds (transient). */
   abLoopStart: number | null;
   abLoopEnd: number | null;
@@ -89,6 +98,8 @@ export interface AppState {
   playlists: Playlist[];
   savedAlbums: SavedAlbum[];
   libraryFilter: LibraryFilter;
+  /** Listening / replay statistics, mirrored to localStorage and QR sync. */
+  stats: ListeningStats;
   // Player
   player: PlayerState;
   // Settings
@@ -110,6 +121,9 @@ export interface AppState {
   toggleSaveAlbum: (payload: AlbumSavePayload) => boolean;
   isAlbumSaved: (albumIdOrTitle: string | number) => boolean;
   setLibraryFilter: (filter: LibraryFilter) => void;
+  recordPlay: (track: Track) => void;
+  addListeningTime: (track: Track, seconds: number) => void;
+  mergeStats: (stats: ListeningStats) => void;
   createPlaylist: (input: NewPlaylistInput) => string;
   updatePlaylist: (id: string, patch: Partial<Playlist>) => void;
   deletePlaylist: (id: string) => void;
@@ -154,6 +168,7 @@ export interface AppState {
   setShowLyrics: (show: boolean) => void;
   setShowEqualizer: (show: boolean) => void;
   setStudioPolish: (enabled: boolean) => void;
+  setVocalReducer: (enabled: boolean) => void;
   setABLoop: (start: number | null, end: number | null) => void;
   openArtistPage: (artist: { id?: number; name: string }) => void;
   openAlbumPage: (album: { id?: number; title: string; artist: string }) => void;
@@ -205,6 +220,7 @@ const initialPlayer: PlayerState = {
   playNonce: 0,
   seekNonce: 0,
   studioPolish: false,
+  vocalReducer: false,
   abLoopStart: null,
   abLoopEnd: null,
   previewStopAt: null,
@@ -279,6 +295,75 @@ function directCatalogTrackToTrack(catalogTrack: CatalogTrack, album: CatalogAlb
   });
 }
 
+function artistStatsKey(name: string): string {
+  return (name || 'Unknown Artist').trim().toLowerCase() || 'unknown artist';
+}
+
+function trackStatFromTrack(track: Track, previous?: ListeningStats['tracks'][string]): ListeningStats['tracks'][string] {
+  return {
+    trackId: track.id,
+    title: track.title || previous?.title || 'Untitled',
+    artist: track.artist || previous?.artist || 'Unknown Artist',
+    album: track.album || previous?.album || '',
+    coverArt: track.coverArt || previous?.coverArt || '',
+    genre: track.genre || previous?.genre,
+    source: track.source,
+    plays: previous?.plays ?? 0,
+    seconds: previous?.seconds ?? 0,
+    lastPlayedAt: previous?.lastPlayedAt ?? 0,
+  };
+}
+
+function incrementStatsPlay(stats: ListeningStats, track: Track): ListeningStats {
+  const now = Date.now();
+  const current = stats.tracks[track.id];
+  const nextTrack = { ...trackStatFromTrack(track, current), plays: (current?.plays ?? 0) + 1, lastPlayedAt: now };
+  const key = artistStatsKey(track.artist);
+  const currentArtist = stats.artists[key];
+  return {
+    ...stats,
+    totalPlays: stats.totalPlays + 1,
+    tracks: { ...stats.tracks, [track.id]: nextTrack },
+    artists: {
+      ...stats.artists,
+      [key]: {
+        name: track.artist || currentArtist?.name || 'Unknown Artist',
+        plays: (currentArtist?.plays ?? 0) + 1,
+        seconds: currentArtist?.seconds ?? 0,
+        coverArt: track.coverArt || currentArtist?.coverArt,
+      },
+    },
+    updatedAt: now,
+  };
+}
+
+function addStatsListeningTime(stats: ListeningStats, track: Track, seconds: number): ListeningStats {
+  const now = Date.now();
+  const current = stats.tracks[track.id];
+  const nextTrack: ListeningStats['tracks'][string] = {
+    ...trackStatFromTrack(track, current),
+    seconds: (current?.seconds ?? 0) + seconds,
+    lastPlayedAt: current?.lastPlayedAt || now,
+  };
+  const key = artistStatsKey(track.artist);
+  const currentArtist = stats.artists[key];
+  return {
+    ...stats,
+    totalSeconds: stats.totalSeconds + seconds,
+    tracks: { ...stats.tracks, [track.id]: nextTrack },
+    artists: {
+      ...stats.artists,
+      [key]: {
+        name: track.artist || currentArtist?.name || 'Unknown Artist',
+        plays: currentArtist?.plays ?? 0,
+        seconds: (currentArtist?.seconds ?? 0) + seconds,
+        coverArt: track.coverArt || currentArtist?.coverArt,
+      },
+    },
+    updatedAt: now,
+  };
+}
+
 let toastCounter = 0;
 let toastTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -331,6 +416,7 @@ type PersistedState = Pick<
   | 'likedIds'
   | 'playlists'
   | 'savedAlbums'
+  | 'stats'
   | 'theme'
   | 'subsonic'
   | 'apiSettings'
@@ -346,6 +432,7 @@ export const useStore = create<AppState>()(
       playlists: [],
       savedAlbums: loadSavedAlbumsFromLocalStorage(),
       libraryFilter: 'all',
+      stats: loadListeningStats(),
       player: { ...initialPlayer },
       theme: 'obsidian',
       subsonic: { ...initialSubsonic },
@@ -492,6 +579,32 @@ export const useStore = create<AppState>()(
 
       setLibraryFilter: (filter) => {
         set({ libraryFilter: filter });
+      },
+
+      recordPlay: (track) => {
+        if (!track || !track.id) return;
+        set((state) => {
+          const stats = incrementStatsPlay(state.stats, track);
+          persistListeningStats(stats);
+          return { stats };
+        });
+      },
+
+      addListeningTime: (track, seconds) => {
+        if (!track || !track.id || !Number.isFinite(seconds) || seconds <= 0) return;
+        set((state) => {
+          const stats = addStatsListeningTime(state.stats, track, seconds);
+          persistListeningStats(stats);
+          return { stats };
+        });
+      },
+
+      mergeStats: (incoming) => {
+        set((state) => {
+          const stats = mergeListeningStats(state.stats, incoming);
+          persistListeningStats(stats);
+          return { stats };
+        });
       },
 
       createPlaylist: (input) => {
@@ -987,6 +1100,10 @@ export const useStore = create<AppState>()(
         set((state) => ({ player: { ...state.player, studioPolish: enabled } }));
       },
 
+      setVocalReducer: (enabled) => {
+        set((state) => ({ player: { ...state.player, vocalReducer: enabled } }));
+      },
+
       setABLoop: (start, end) => {
         set((state) => ({
           player: {
@@ -1055,6 +1172,7 @@ export const useStore = create<AppState>()(
         likedIds: state.likedIds,
         playlists: state.playlists,
         savedAlbums: state.savedAlbums,
+        stats: state.stats,
         theme: state.theme,
         subsonic: state.subsonic,
         apiSettings: state.apiSettings,
@@ -1071,6 +1189,7 @@ export const useStore = create<AppState>()(
           abLoopStart: null,
           abLoopEnd: null,
           previewStopAt: null,
+          vocalReducer: false,
         },
       }),
       merge: (persistedState, currentState) => {
@@ -1090,12 +1209,19 @@ export const useStore = create<AppState>()(
         const persistedSavedAlbums = Array.isArray(saved.savedAlbums) ? saved.savedAlbums : [];
         const localSavedAlbums = loadSavedAlbumsFromLocalStorage();
         const savedAlbums = persistedSavedAlbums.length > 0 ? persistedSavedAlbums : localSavedAlbums;
+        const persistedStats = normalizeListeningStats(saved.stats);
+        const localStats = loadListeningStats();
+        const stats =
+          persistedStats.updatedAt > 0 || Object.keys(persistedStats.tracks).length > 0
+            ? mergeListeningStats(localStats, persistedStats)
+            : localStats;
         return {
           ...currentState,
           library: rawLibrary.map(cleanTrack),
           likedIds: Array.isArray(saved.likedIds) ? saved.likedIds : currentState.likedIds,
           playlists: Array.isArray(saved.playlists) ? saved.playlists : currentState.playlists,
           savedAlbums,
+          stats,
           theme: saved.theme ?? currentState.theme,
           sidebarCollapsed: saved.sidebarCollapsed ?? currentState.sidebarCollapsed,
           subsonic: { ...initialSubsonic, ...(saved.subsonic ?? {}) },
@@ -1114,6 +1240,7 @@ export const useStore = create<AppState>()(
             showLyrics: false,
             showEqualizer: false,
             studioPolish: Boolean(savedPlayer?.studioPolish),
+            vocalReducer: false,
             abLoopStart: null,
             abLoopEnd: null,
             previewStopAt: null,

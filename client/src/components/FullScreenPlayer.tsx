@@ -211,8 +211,20 @@ export function FullScreenPlayer() {
   const toggleLike = useStore((state) => state.toggleLike);
   const updateTrack = useStore((state) => state.updateTrack);
   const setStudioPolish = useStore((state) => state.setStudioPolish);
+  const setVocalReducer = useStore((state) => state.setVocalReducer);
   const setABLoop = useStore((state) => state.setABLoop);
   const notify = useStore((state) => state.notify);
+
+  const toggleVocalReducer = () => {
+    const next = !useStore.getState().player.vocalReducer;
+    setVocalReducer(next);
+    notify(
+      next
+        ? 'Sing mode on — center-channel vocals reduced for karaoke.'
+        : 'Sing mode off — original mix restored.',
+      'info',
+    );
+  };
 
   const [mode, setMode] = useState<FsMode>('lyrics');
   const [vinyl, setVinyl] = useState(false);
@@ -1248,20 +1260,37 @@ export function FullScreenPlayer() {
 
             {/* Bottom utility row: video/canvas toggle left, share + queue right */}
             <div className="flex items-center justify-between px-0.5">
-              <button
-                type="button"
-                onClick={() => switchMode(mode === 'video' ? 'lyrics' : 'video')}
-                aria-label={mode === 'video' ? 'Switch to Canvas' : 'Switch to Music Video'}
-                aria-pressed={mode === 'video'}
-                className={cx(
-                  'flex h-9 w-9 items-center justify-center rounded-full border',
-                  mode === 'video'
-                    ? 'border-emerald-300/40 bg-emerald-500 text-black'
-                    : 'border-white/10 bg-black/25 text-white/80 backdrop-blur-2xl',
-                )}
-              >
-                {mode === 'video' ? <Disc3 size={17} /> : <MonitorPlay size={17} />}
-              </button>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => switchMode(mode === 'video' ? 'lyrics' : 'video')}
+                  aria-label={mode === 'video' ? 'Switch to Canvas' : 'Switch to Music Video'}
+                  aria-pressed={mode === 'video'}
+                  className={cx(
+                    'flex h-9 w-9 items-center justify-center rounded-full border',
+                    mode === 'video'
+                      ? 'border-emerald-300/40 bg-emerald-500 text-black'
+                      : 'border-white/10 bg-black/25 text-white/80 backdrop-blur-2xl',
+                  )}
+                >
+                  {mode === 'video' ? <Disc3 size={17} /> : <MonitorPlay size={17} />}
+                </button>
+                <button
+                  type="button"
+                  onClick={toggleVocalReducer}
+                  aria-label="Sing — toggle vocal reducer"
+                  aria-pressed={player.vocalReducer}
+                  title="Sing / Vocal Reducer"
+                  className={cx(
+                    'flex h-9 items-center gap-1.5 rounded-full border px-3 text-[11px] font-bold backdrop-blur-2xl transition-colors',
+                    player.vocalReducer
+                      ? 'border-emerald-300/50 bg-emerald-500/20 text-emerald-300'
+                      : 'border-white/10 bg-black/25 text-white/75 hover:text-white',
+                  )}
+                >
+                  <Mic2 size={15} /> Sing
+                </button>
+              </div>
               <div className="flex items-center gap-1.5 text-white/80">
                 <button
                   type="button"
@@ -1579,6 +1608,21 @@ export function FullScreenPlayer() {
                     1
                   </span>
                 ) : null}
+              </button>
+              <button
+                type="button"
+                onClick={toggleVocalReducer}
+                aria-label="Sing — toggle vocal reducer"
+                aria-pressed={player.vocalReducer}
+                title="Sing / Vocal Reducer"
+                className={cx(
+                  'inline-flex h-9 shrink-0 items-center gap-1.5 rounded-xl border px-2.5 text-[11px] font-bold transition-colors',
+                  player.vocalReducer
+                    ? 'border-emerald-400/40 bg-emerald-500/15 text-emerald-300'
+                    : 'border-[var(--border)] text-[var(--text-muted)] hover:bg-[var(--surface-3)] hover:text-[var(--text)]',
+                )}
+              >
+                <Mic2 size={16} /> Sing
               </button>
             </div>
 
@@ -2278,6 +2322,21 @@ export function FullScreenPlayer() {
                 {duration > 0 ? formatTime(duration) : '--:--'}
               </span>
               <span className="h-6 w-px bg-white/10" aria-hidden="true" />
+              <button
+                type="button"
+                onClick={toggleVocalReducer}
+                aria-label="Sing — toggle vocal reducer"
+                aria-pressed={player.vocalReducer}
+                title="Sing / Vocal Reducer"
+                className={cx(
+                  'flex h-9 items-center gap-1.5 rounded-full border px-3 text-[11px] font-bold transition-colors',
+                  player.vocalReducer
+                    ? 'border-emerald-300/50 bg-emerald-500/20 text-emerald-300'
+                    : 'border-white/10 bg-white/[0.04] text-white/70 hover:text-white',
+                )}
+              >
+                <Mic2 size={15} /> Sing
+              </button>
               <IconButton label="Close karaoke mode" onClick={() => setKaraoke(false)}>
                 <ChevronDown size={19} />
               </IconButton>
