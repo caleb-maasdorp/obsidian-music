@@ -446,14 +446,25 @@ app.get('/api/soundcloud/resolve', async (req: Request, res: Response) => {
       }
     }
     const mapped = await enrichClientTrack(soundCloudTrackToClient(track as Parameters<typeof soundCloudTrackToClient>[0]));
+
+    // Apply deterministic + AI track filter to the resolved track.
+    const llmKey = headerValue(req, 'x-ai-key') || process.env.AI_KEY || '';
+    const llmModel = headerValue(req, 'x-ai-model') || process.env.AI_MODEL || '';
+    const llmBaseUrl = headerValue(req, 'x-ai-base-url') || process.env.AI_BASE_URL || '';
+    const llm = llmKey ? { endpoint: llmBaseUrl || 'https://api.openai.com/v1', key: llmKey, model: llmModel } : null;
+    const filtered = await filterAuthenticTracks([mapped] as TrackShape[], '', llm);
+    const finalTrack = filtered[0] ?? mapped;
+
     res.setHeader('Cache-Control', 'public, max-age=120');
     res.json({
-      ...mapped,
-      trackId: mapped.sourceId,
-      uploader: mapped.artist,
-      artworkUrl: mapped.coverArt,
+      ...finalTrack,
+      trackId: finalTrack.sourceId,
+      uploader: finalTrack.artist,
+      artworkUrl: finalTrack.coverArt,
       mime: 'audio/mpeg',
       ext: 'mp3',
+      source: 'soundcloud',
+      trackId: finalTrack.sourceId,
     });
   } catch (error) {
     console.error('[soundcloud] resolve failed:', error);
@@ -670,8 +681,15 @@ app.get('/api/youtube/playlist', async (req: Request, res: Response) => {
   }
   try {
     const tracks = await enrichTracksSafe(await fetchYouTubePlaylist(playlistId, limit));
+
+    // Apply deterministic + AI track filter to playlist tracks.
+    const llmKey = headerValue(req, 'x-ai-key') || process.env.AI_KEY || '';
+    const llmModel = headerValue(req, 'x-ai-model') || process.env.AI_MODEL || '';
+    const llmBaseUrl = headerValue(req, 'x-ai-base-url') || process.env.AI_BASE_URL || '';
+    const llm = llmKey ? { endpoint: llmBaseUrl || 'https://api.openai.com/v1', key: llmKey, model: llmModel } : null;
+    const filtered = await filterAuthenticTracks(tracks as TrackShape[], '', llm);
     res.setHeader('Cache-Control', 'public, max-age=300');
-    res.json({ playlistId, tracks, total: tracks.length });
+    res.json({ playlistId, tracks: filtered, total: filtered.length });
   } catch (error) {
     console.error('[youtube] playlist failed:', error);
     res.status(502).json({ error: 'Could not load YouTube playlist' });
@@ -2206,11 +2224,12 @@ app.get('/api/spotify/match', async (req: Request, res: Response) => {
       searchYouTube(query, 6),
     ]);
     const noise = /\b(type\s*beat|free\s*beat|instrumental|slowed|reverb|sped\s*up)\b/i;
+    const detRegex = /\b(type\s*beat|free\s*beat|\[beat\]|\(beat\)|prod\.?\s*by|instrumental|karaoke|acapella|slowed|reverb|sped\s*up|nightcore|8d\s*audio|loop\s*kit|drum\s*kit|snippet|unreleased\s*beat)\b/i;
     const candidates: Array<{ track: ClientTrack; score: number }> = [];
     const consider = (tracks: ClientTrack[], bonus: number) => {
       for (const rawTrack of tracks) {
         const track = cleanClientTrack(rawTrack);
-        if (!track.title || noise.test(track.title)) continue;
+        if (!track.title || noise.test(track.title) || detRegex.test(track.title)) continue;
         let score = scoreTrackMatch(
           { title: canonicalTitle, artist: canonicalArtist, durationMs: wantedDurationMs },
           { title: track.title, artist: track.artist, duration: track.duration || undefined },
