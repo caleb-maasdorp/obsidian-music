@@ -9,6 +9,12 @@
  *   warm low-shelf -> [60Hz lowshelf, 230Hz peaking, 910Hz peaking, 3.6kHz peaking,
  *   14kHz highshelf] -> destination
  *
+ * Sing (vocal reducer) mode re-routes the preamp through a frequency-selective
+ * karaoke chain: L/R splitter -> L+R center bed -> [250 Hz lowshelf sub-bass
+ * & kick bed || -18 dB peaking cut at 1200 Hz (vocal band)] -> stereo merger ->
+ * compressor. Bass and drums stay full; center vocals are ducked; mono
+ * sources are never muted.
+ *
  * Studio Polish bypass sets the compressor/filter nodes to transparent values
  * (no graph rebuild), giving an instant hardware-style bypass for iOS background audio.
  *
@@ -31,6 +37,21 @@ const EQ_BANDS: Array<{ key: Exclude<keyof BandSettings, 'preamp'>; freq: number
   { key: 'fourteenKHz', freq: 14000, type: 'highshelf' },
 ];
 
+/**
+ * Frequency-selective "Sing" (karaoke) chain.
+ *
+ * A full-spectrum L-R phase cancel mutes mono tracks (L == R) and kills
+ * center-panned sub-bass, so the vocal reducer works on the L+R center bed
+ * instead: a 250 Hz lowshelf keeps 808s/kicks at full gain in parallel with
+ * a -18 dB peaking cut at 1200 Hz (the center of the 300 Hz - 3.5 kHz vocal
+ * band). Mono sources still reduce vocals without muting the track.
+ */
+interface KaraokeChain {
+  splitter: ChannelSplitterNode;
+  subBass: BiquadFilterNode;
+  tail: BiquadFilterNode;
+}
+
 interface LoadMeta {
   token: number;
   track: Track;
@@ -48,7 +69,7 @@ let preampNode: GainNode | null = null;
 let compressorNode: DynamicsCompressorNode | null = null;
 let lowShelfNode: BiquadFilterNode | null = null;
 let filterNodes: BiquadFilterNode[] = [];
-let vocalSplitter: ChannelSplitterNode | null = null;
+let karaokeChain: KaraokeChain | null = null;
 let pendingSeekTo: number | null = null;
 let currentObjectUrl: string | null = null;
 let initialized = false;
@@ -118,28 +139,6 @@ function ensureAudioGraph(): boolean {
     lowShelf.gain.value = 0;
     compressor.connect(lowShelf);
 
-    // Karaoke center-channel cancel: L/R split, phase-invert the opposite
-    // channel and merge back so center-panned vocals cancel out.
-    const splitter = ctx.createChannelSplitter(2);
-    const merger = ctx.createChannelMerger(2);
-    const leftToLeft = ctx.createGain();
-    const rightToLeft = ctx.createGain();
-    const leftToRight = ctx.createGain();
-    const rightToRight = ctx.createGain();
-    leftToLeft.gain.value = 1;
-    rightToLeft.gain.value = -1;
-    leftToRight.gain.value = -1;
-    rightToRight.gain.value = 1;
-    splitter.connect(leftToLeft, 0);
-    splitter.connect(rightToLeft, 1);
-    splitter.connect(leftToRight, 0);
-    splitter.connect(rightToRight, 1);
-    leftToLeft.connect(merger, 0, 0);
-    rightToLeft.connect(merger, 0, 0);
-    leftToRight.connect(merger, 0, 1);
-    rightToRight.connect(merger, 0, 1);
-    merger.connect(compressor);
-
     let previous: AudioNode = lowShelf;
     const filters = EQ_BANDS.map((band) => {
       const filter = ctx.createBiquadFilter();
@@ -158,7 +157,52 @@ function ensureAudioGraph(): boolean {
     compressorNode = compressor;
     lowShelfNode = lowShelf;
     filterNodes = filters;
-    vocalSplitter = splitter;
+
+    // Frequency-selective Sing / karaoke vocal reducer. Built in its own
+    // try/catch: if any Web Audio node throws, the dry stereo bypass path
+    // (source -> preamp -> compressor -> EQ -> destination) above stays
+    // connected and Sing simply stays in bypass instead of muting the track.
+    try {
+      const splitter = ctx.createChannelSplitter(2);
+      const merger = ctx.createChannelMerger(2);
+      const leftGain = ctx.createGain();
+      const rightGain = ctx.createGain();
+      const centerBed = ctx.createGain();
+      leftGain.gain.value = 1;
+      rightGain.gain.value = 1;
+      // L + R: the center-panned bed (vocals, lead). Mono sources (channel
+      // count < 2) still pass through un-muted: the second splitter input is
+      // silent, so the bed degrades to the mono signal itself.
+      splitter.connect(leftGain, 0);
+      splitter.connect(rightGain, 1);
+      leftGain.connect(centerBed);
+      rightGain.connect(centerBed);
+      // Sub-bass & kick bed: full-gain lowpass below 250 Hz so 808s and drum
+      // transients stay loud and punchy even while the vocal band is cut.
+      const subBass = ctx.createBiquadFilter();
+      subBass.type = 'lowshelf';
+      subBass.frequency.value = 250;
+      subBass.Q.value = 0.7;
+      subBass.gain.value = 0; // 0 dB
+      // Tail: -18 dB peaking cut at 1200 Hz - the center of the 300 Hz -
+      // 3.5 kHz vocal band. Reduces center vocals without removing them.
+      const tail = ctx.createBiquadFilter();
+      tail.type = 'peaking';
+      tail.frequency.value = 1200;
+      tail.Q.value = 0.7;
+      tail.gain.value = -18;
+      centerBed.connect(subBass);
+      centerBed.connect(tail);
+      subBass.connect(merger, 0, 0);
+      tail.connect(merger, 0, 0);
+      subBass.connect(merger, 0, 1);
+      tail.connect(merger, 0, 1);
+      merger.connect(compressor);
+      karaokeChain = { splitter, subBass, tail };
+    } catch (error) {
+      console.warn('[engine] Karaoke vocal chain unavailable; Sing stays in bypass:', error);
+      karaokeChain = null;
+    }
 
     // Route every deck through the shared preamp (bypass path by default).
     preamp.disconnect();
@@ -173,12 +217,12 @@ function ensureAudioGraph(): boolean {
     compressorNode = null;
     lowShelfNode = null;
     filterNodes = [];
-    vocalSplitter = null;
+    karaokeChain = null;
     return false;
   }
 }
 
-/** Rewires preamp -> compressor directly (bypass) or through the vocal reducer. */
+/** Rewires preamp -> compressor directly (bypass) or through the Sing vocal reducer. */
 function routePreamp(vocal: boolean): void {
   if (!preampNode) return;
   try {
@@ -186,10 +230,27 @@ function routePreamp(vocal: boolean): void {
   } catch {
     // Already disconnected.
   }
-  if (vocal && vocalSplitter) {
-    preampNode.connect(vocalSplitter);
+  if (vocal && karaokeChain) {
+    preampNode.connect(karaokeChain.splitter);
   } else if (compressorNode) {
+    // Bypass safety: whenever the karaoke chain is missing (node build
+    // failure or channel layout issues) the normal stereo dry path
+    // (source -> preamp -> compressor -> destination) stays connected.
     preampNode.connect(compressorNode);
+  }
+}
+
+/**
+ * Ensures the shared AudioContext exists and is running. Called on Sing-mode
+ * toggles: a suspended context after a toggle click would mute the new DSP
+ * chain even though the routing is correct.
+ */
+export async function resumeAudioContext(): Promise<void> {
+  try {
+    if (!audioContext && audio) ensureAudioGraph();
+    if (audioContext && audioContext.state === 'suspended') await audioContext.resume();
+  } catch (error) {
+    console.warn('[engine] AudioContext resume failed:', error);
   }
 }
 
@@ -213,6 +274,13 @@ function applyDsp(): void {
     }
   }
   if (!audioContext) return;
+
+  // Sing mode was requested but the karaoke node graph is missing (build
+  // threw or the context failed): keep the dry path and fall back once.
+  if (vocalReducer && !karaokeChain) {
+    state.setVocalReducer(false);
+    state.notify('Vocal Reducer is unavailable in this browser. Playing the original mix.', 'info');
+  }
 
   if (wantsDsp && audioContext.state === 'suspended') {
     void audioContext.resume().catch(() => undefined);
@@ -394,12 +462,15 @@ async function loadTrack(track: Track, token: number): Promise<void> {
     } else if (isSoundCloud || isAudiomack) {
       // Same-origin API stream (progressive MP3/M4A or stitched fMP4) with Range support.
       const resolved = resolveApiUrl(activeAudioUrl);
-      const crossOrigin = /^https?:\/\//i.test(resolved) && !resolved.startsWith(window.location.origin);
-      applySource(resolved, crossOrigin, token);
+      // CORS-clean load: if the proxy ever redirects to a CDN, the media
+      // element keeps its crossorigin attribute and Web Audio stays live.
+      applySource(resolved, true, token);
     } else if (/^\/api\//.test(activeAudioUrl) || /^https?:\/\/[^/]+\/api\//i.test(activeAudioUrl)) {
-      applySource(resolveApiUrl(activeAudioUrl), false, token);
+      // Proxied /api/ streams: keep the media element CORS-clean so Web
+      // Audio (EQ / Sing) is never silenced by a tainted source.
+      applySource(resolveApiUrl(activeAudioUrl), true, token);
     } else {
-      applySource(proxyUrl(activeAudioUrl), false, token);
+      applySource(proxyUrl(activeAudioUrl), true, token);
     }
   } catch (error) {
     if (token !== loadToken) return;
@@ -663,9 +734,9 @@ async function resolveCrossfadeSource(
       return { src: resolved, crossOrigin };
     }
     if (/^\/api\//.test(audioUrl) || /^https?:\/\/[^/]+\/api\//i.test(audioUrl)) {
-      return { src: resolveApiUrl(audioUrl), crossOrigin: false };
+      return { src: resolveApiUrl(audioUrl), crossOrigin: true };
     }
-    return { src: proxyUrl(audioUrl), crossOrigin: false };
+    return { src: proxyUrl(audioUrl), crossOrigin: true };
   } catch {
     return null;
   }
@@ -910,7 +981,7 @@ function attachAudioEvents(element: HTMLAudioElement): void {
         const altUrl = await resolveAltSource(meta.track, knownSource);
         if (altUrl && meta.token === loadToken) {
           meta.track = { ...meta.track, audioUrl: altUrl };
-          applySource(resolveApiUrl(altUrl), false, meta.token);
+          applySource(resolveApiUrl(altUrl), true, meta.token);
           return;
         }
         if (meta.token !== loadToken) return;
@@ -1051,6 +1122,10 @@ export function initAudioEngine(): void {
 
   const element = new Audio();
   element.preload = 'auto';
+  // CORS-clean by default: applySource() still toggles this per source
+  // (local/cached blob URLs drop it again), but every proxied /api/ stream
+  // loads with crossOrigin='anonymous' so Web Audio is never tainted.
+  element.crossOrigin = 'anonymous';
   (element as HTMLAudioElement & { playsInline?: boolean }).playsInline = true;
   audio = element;
 

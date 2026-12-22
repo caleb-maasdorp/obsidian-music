@@ -35,6 +35,7 @@ import {
   Dna,
 } from 'lucide-react';
 import { apiJson, getErrorMessage, proxyUrl } from '../api/base';
+import { resumeAudioContext } from '../audio/engine';
 import { useDownloadTrack, useOfflineCacheTrack, useTrackLyrics } from '../hooks';
 import { useStore } from '../store';
 import type { EnrichedMetadata, LyricsData, Track } from '../types';
@@ -216,10 +217,13 @@ export function FullScreenPlayer() {
   const notify = useStore((state) => state.notify);
 
   const toggleVocalReducer = () => {
-    const next = !useStore.getState().player.vocalReducer;
-    setVocalReducer(next);
+    const nextState = !useStore.getState().player.vocalReducer;
+    setVocalReducer(nextState);
+    // A suspended AudioContext would mute the freshly routed DSP chain, so
+    // always resume it on the toggle click (the user gesture that allows it).
+    void resumeAudioContext();
     notify(
-      next
+      nextState
         ? 'Sing mode on — center-channel vocals reduced for karaoke.'
         : 'Sing mode off — original mix restored.',
       'info',
