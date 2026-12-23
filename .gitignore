@@ -1,4 +1,7 @@
 
+# Desktop installer build output
+/dist/
+
 # Runtime media cache
 server/data/sc-cache/
 
