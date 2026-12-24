@@ -3,6 +3,7 @@
   "private": true,
   "version": "0.0.0",
   "type": "module",
+  "main": "electron/main.cjs",
   "scripts": {
     "build": "node scripts/prepare-win-codesign.cjs && npm run build --prefix client && npm run build --prefix server && electron-builder --win nsis",
     "dist:win": "node scripts/prepare-win-codesign.cjs && npm run build --prefix client && npm run build --prefix server && electron-builder --win nsis",
@@ -31,10 +32,57 @@
     },
     "files": [
       "index.js",
-      "client/dist",
-      "server/dist",
-      "server/client/dist",
       "electron/**"
+    ],
+    "extraResources": [
+      {
+        "from": "node_modules/electron-updater/node_modules",
+        "to": "node_modules",
+        "filter": [
+          "**/*"
+        ]
+      },
+      {
+        "from": "node_modules/graceful-fs",
+        "to": "node_modules/graceful-fs"
+      },
+      {
+        "from": "node_modules/debug",
+        "to": "node_modules/debug"
+      },
+      {
+        "from": "node_modules/ms",
+        "to": "node_modules/ms"
+      },
+      {
+        "from": "node_modules/sax",
+        "to": "node_modules/sax"
+      },
+      {
+        "from": "client/dist",
+        "to": "client/dist"
+      },
+      {
+        "from": "server/dist",
+        "to": "server/dist"
+      },
+      {
+        "from": "server/package.json",
+        "to": "server/package.json"
+      },
+      {
+        "from": "server/node_modules",
+        "to": "server/node_modules",
+        "filter": [
+          "**/*",
+          "!typescript/**",
+          "!@types/**",
+          "!@typescript/**",
+          "!.bin/**",
+          "!**/*.map",
+          "!**/*.d.ts"
+        ]
+      }
     ]
   }
 }

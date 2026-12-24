@@ -1015,6 +1015,7 @@ export function FullScreenPlayer() {
               onPause={() => setVideoPlaying(false)}
               onTimeUpdate={() => setVideoTime(videoRef.current?.currentTime ?? 0)}
               onEnded={handleVideoEnded}
+              onError={() => setVideoStreamUrl(null)}
             />
           ) : (
             <img
@@ -1813,6 +1814,7 @@ export function FullScreenPlayer() {
                           onPause={() => setVideoPlaying(false)}
                           onTimeUpdate={() => setVideoTime(videoRef.current?.currentTime ?? 0)}
                           onEnded={handleVideoEnded}
+                          onError={() => setVideoStreamUrl(null)}
                         />
                         <div className="pointer-events-none absolute inset-x-0 bottom-0 flex items-center gap-2 bg-gradient-to-t from-black/75 to-transparent p-3 sm:p-4">
                           <button

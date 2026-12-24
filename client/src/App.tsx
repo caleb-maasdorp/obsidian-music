@@ -1,5 +1,6 @@
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { Equalizer } from './components/Equalizer';
+import { PrivacyLockOverlay } from './components/PrivacyLockOverlay';
 import { FullScreenPlayer } from './components/FullScreenPlayer';
 import { HomeView } from './components/HomeView';
 import { LibraryView } from './components/LibraryView';
@@ -18,6 +19,7 @@ import { useStore } from './store';
 import { TrackContextMenu } from './components/TrackContextMenu';
 import type { ViewId } from './types';
 import { cx } from './utils/format';
+import { isPrivacyLockEnabled, PRIVACY_LOCK_EVENT } from './utils/privacyLock';
 
 function ActiveView({ view }: { view: ViewId }) {
   switch (view) {
@@ -44,11 +46,32 @@ export function App() {
 
   const online = useOnlineStatus();
   useAppHeight();
+  const [locked, setLocked] = useState(() => isPrivacyLockEnabled());
 
   // Apply theme tokens to <html> so the body background and portals inherit them.
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', theme);
   }, [theme]);
+
+  // Optional passcode lock: re-lock when returning from background or on demand.
+  useEffect(() => {
+    const handleLockNow = () => setLocked(true);
+    let hiddenAt = 0;
+    const handleVisibility = () => {
+      if (document.visibilityState === 'hidden') {
+        hiddenAt = Date.now();
+        return;
+      }
+      if (hiddenAt > 0 && isPrivacyLockEnabled()) setLocked(true);
+      hiddenAt = 0;
+    };
+    window.addEventListener(PRIVACY_LOCK_EVENT, handleLockNow);
+    document.addEventListener('visibilitychange', handleVisibility);
+    return () => {
+      window.removeEventListener(PRIVACY_LOCK_EVENT, handleLockNow);
+      document.removeEventListener('visibilitychange', handleVisibility);
+    };
+  }, []);
 
   // Lock background scrolling while the full-screen player is open (iOS-friendly).
   useEffect(() => {
@@ -61,38 +84,43 @@ export function App() {
   }, [fullScreenOpen]);
 
   return (
-    <div
-      className={cx(
-        'app-shell flex h-full w-full min-w-0 gap-2 overflow-hidden bg-black p-2',
-        sidebarCollapsed && 'sb-collapsed',
-      )}
-    >
-      <Sidebar />
+    <>
+      <div
+        aria-hidden={locked ? true : undefined}
+        inert={locked}
+        className={cx(
+          'app-shell flex h-full w-full min-w-0 gap-2 overflow-hidden bg-black p-2',
+          sidebarCollapsed && 'sb-collapsed',
+        )}
+      >
+        <Sidebar />
 
-      <main className="relative flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-xl border border-white/[0.06] bg-[#0e0e11]">
-        <div className="scroll-area flex-1 min-h-0 overflow-y-auto">
-          <TopBar online={online} />
-          <div
-            key={
-              profilePage
-                ? `profile-${profilePage.type}-${profilePage.id ?? (profilePage.type === 'artist' ? profilePage.name : profilePage.title)}`
-                : `view-${activeView}`
-            }
-            className="animate-page-enter app-content mx-auto w-full max-w-[1440px] px-4 pt-4 pb-40 sm:px-6 md:pb-28 lg:px-8"
-          >
-            {profilePage ? <ProfilePage page={profilePage} /> : <ActiveView view={activeView} />}
+        <main className="relative flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-xl border border-white/[0.06] bg-[#0e0e11]">
+          <div className="scroll-area flex-1 min-h-0 overflow-y-auto">
+            <TopBar online={online} />
+            <div
+              key={
+                profilePage
+                  ? `profile-${profilePage.type}-${profilePage.id ?? (profilePage.type === 'artist' ? profilePage.name : profilePage.title)}`
+                  : `view-${activeView}`
+              }
+              className="animate-page-enter app-content mx-auto w-full max-w-[1440px] px-4 pt-4 pb-40 sm:px-6 md:pb-28 lg:px-8"
+            >
+              {profilePage ? <ProfilePage page={profilePage} /> : <ActiveView view={activeView} />}
+            </div>
           </div>
-        </div>
-      </main>
+        </main>
 
-      <RightPanel />
-      <TrackContextMenu />
+        <RightPanel />
+        <TrackContextMenu />
 
-      <PlayerBar />
-      <MobileDock />
-      <FullScreenPlayer />
-      <Equalizer />
-      <Toast />
-    </div>
+        <PlayerBar />
+        <MobileDock />
+        <FullScreenPlayer />
+        <Equalizer />
+        <Toast />
+      </div>
+      {locked ? <PrivacyLockOverlay onUnlock={() => setLocked(false)} /> : null}
+    </>
   );
 }

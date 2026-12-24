@@ -5,6 +5,13 @@
  */
 
 import { apiSettingsHeaders } from '../utils/apiSettings';
+import {
+  ensureStandaloneProbe,
+  isStandaloneMode,
+  markServerReachable,
+  markServerUnreachable,
+  standaloneApiJson,
+} from './standalone';
 
 export const API_BASE = ((import.meta.env.VITE_API_BASE_URL as string | undefined) ?? '').replace(/\/+$/, '');
 
@@ -25,6 +32,23 @@ export interface ApiRequestOptions {
 }
 
 export async function apiJson<T>(path: string, options: ApiRequestOptions = {}): Promise<T> {
+  // Decide once whether a local API server is reachable; native shells and
+  // server-less installs answer every /api/* request on-device.
+  await ensureStandaloneProbe();
+  if (isStandaloneMode()) {
+    try {
+      return await standaloneApiJson<T>(path, options);
+    } catch (error) {
+      if (error instanceof ApiError) throw error;
+      const message = error instanceof Error && error.message ? error.message : 'Request failed';
+      const status =
+        error && typeof error === 'object' && 'status' in error && typeof (error as { status?: unknown }).status === 'number'
+          ? (error as { status: number }).status
+          : 502;
+      throw new ApiError(message, status);
+    }
+  }
+
   const controller = new AbortController();
   const timeout = window.setTimeout(() => controller.abort(), options.timeoutMs ?? 20000);
   const hasBody = options.body !== undefined;
@@ -61,12 +85,16 @@ export async function apiJson<T>(path: string, options: ApiRequestOptions = {}):
       throw new ApiError(message, response.status);
     }
 
+    markServerReachable();
     return payload as T;
   } catch (error) {
     if (error instanceof ApiError) throw error;
     if (error instanceof DOMException && error.name === 'AbortError') {
       throw new ApiError('The request timed out. Is the Obsidian API server running?', 0);
     }
+    // Network failure: remember that the server is unreachable so subsequent
+    // requests (and playback/downloads) switch to the on-device resolvers.
+    markServerUnreachable();
     const detail = error instanceof Error && error.message ? ` (${error.message})` : '';
     throw new ApiError(`Cannot reach the Obsidian API server${detail}. Start it with "npm run dev" in server/.`, 0);
   } finally {
@@ -77,6 +105,7 @@ export async function apiJson<T>(path: string, options: ApiRequestOptions = {}):
 /** Resolves an API path returned by the server (e.g. /api/soundcloud/stream) against API_BASE. */
 export function resolveApiUrl(path: string): string {
   if (!path) return path;
+  if (isStandaloneMode()) return path;
   if (/^\/api\//.test(path)) return `${API_BASE}${path}`;
   return path;
 }
@@ -87,6 +116,7 @@ export function resolveApiUrl(path: string): string {
  * are returned as-is so they are never wrapped inside the proxy.
  */
 export function proxyUrl(url: string): string {
+  if (isStandaloneMode()) return url;
   if (/^\/api\//.test(url)) return resolveApiUrl(url);
   return `${API_BASE}/api/proxy?url=${encodeURIComponent(url)}`;
 }

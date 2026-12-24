@@ -10,7 +10,8 @@
     "preview": "vite preview"
   },
   "dependencies": {
-    "@capacitor/filesystem": "^9.0.0",
+    "@capacitor/core": "^6.2.4",
+    "@capacitor/filesystem": "^6.0.4",
     "autoprefixer": "^10.7.1",
     "browser-id3-writer": "^6.4.0",
     "howler": "^2.2.4",
@@ -26,7 +27,6 @@
   },
   "devDependencies": {
     "@capacitor/cli": "^6.2.4",
-    "@capacitor/core": "^6.2.4",
     "@capacitor/ios": "^6.2.4",
     "@types/node": "^26.6.12",
     "@types/react": "^19.3.3",

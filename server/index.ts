@@ -2576,7 +2576,7 @@ interface SyncRoom {
   state: SyncStatePayload;
 }
 
-const SYNC_DATA_DIR = path.join(__dirname, 'data');
+const SYNC_DATA_DIR = (process.env.OBSIDIAN_DATA_DIR || '').trim() || path.join(__dirname, 'data');
 const SYNC_FILE = path.join(SYNC_DATA_DIR, 'sync-sessions.json');
 const SYNC_TTL_MS = 15 * 60 * 1000;
 const MAX_SYNC_LIBRARY = 5000;
@@ -3034,7 +3034,24 @@ const obsidianStaticDir =
   path.resolve(__dirname, '..', 'client', 'dist');
 
 if (fs.existsSync(obsidianStaticDir)) {
+  const indexHtml = path.join(obsidianStaticDir, 'index.html');
   app.use(express.static(obsidianStaticDir, { index: false }));
+  // SPA fallback for client-side routes (Express 5 rejects app.get('*')).
+  app.use((req: Request, res: Response, next) => {
+    if (req.method !== 'GET' && req.method !== 'HEAD') {
+      next();
+      return;
+    }
+    if (req.path === '/api' || req.path.startsWith('/api/')) {
+      next();
+      return;
+    }
+    if (!fs.existsSync(indexHtml)) {
+      next();
+      return;
+    }
+    res.sendFile(indexHtml);
+  });
 }
 
 // Start server

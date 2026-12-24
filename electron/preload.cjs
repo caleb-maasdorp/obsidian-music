@@ -2,71 +2,47 @@
  * Obsidian Music – Electron preload script.
  *
  * Bridges:
- *   • System tray commands (play/pause, next, quit) to the renderer.
- *   • A CORS‑free fetch for on‑device resolvers (SoundCloud, Audiomack,
- *     YouTube/Piped/Invidious, iTunes, LRCLIB).
+ *   - CORS-free HTTPS fetch from the main process (`netFetch`) for the
+ *     on-device resolvers (SoundCloud, Audiomack, YouTube, iTunes, LRCLIB).
+ *   - System tray commands forwarded to the renderer.
  *
- * contextIsolation is enabled, so the renderer must use window.electronAPI
- * to interact with these capabilities.
+ * contextIsolation is enabled, so the renderer uses window.electronAPI.
  */
 
 const { contextBridge, ipcRenderer } = require('electron');
 
-// ---------------------------------------------------------------------------
-// Renderer‑facing API (exposed as window.electronAPI)
-// ---------------------------------------------------------------------------
+// Forward tray commands into the page via window.postMessage so the store
+// can toggle playback without the UI needing direct tray wiring.
+ipcRenderer.on('tray:play-pause', () => {
+  window.postMessage({ source: 'obsidian-tray', action: 'play-pause' }, '*');
+});
+ipcRenderer.on('tray:next', () => {
+  window.postMessage({ source: 'obsidian-tray', action: 'next' }, '*');
+});
 
 const electronAPI = {
-  /** Tray IPC channels. */
-  onTrayPlayPause(cb: (payload: unknown) => void): void {
+  onTrayPlayPause(cb) {
     ipcRenderer.on('tray:play-pause', (_event, payload) => cb(payload));
   },
-  onTrayNext(cb: (payload: unknown) => void): void {
+  onTrayNext(cb) {
     ipcRenderer.on('tray:next', (_event, payload) => cb(payload));
-  },
-  onAudioPlayPause(cb: (payload: unknown) => void): void {
-    ipcRenderer.on('audio:play-pause', (_event, payload) => cb(payload));
-  },
-  onAudioNext(cb: (payload: unknown) => void): void {
-    ipcRenderer.on('audio:next', (_event, payload) => cb(payload));
   },
 
   /**
-   * CORS‑free fetch – the main process handles the actual HTTP request,
-   * bypassing browser CORS restrictions.
-   *
-   * @param url  The full URL to fetch (must be https).
-   * @param init FetchInit (method, headers, body).
-   * @returns {Promise<{ ok, status, headers, text, json, arrayBuffer }> }
+   * CORS-free fetch executed in the Electron main process. HTTPS only.
+   * Returns { ok, status, headers, text, dataBase64 }.
    */
-  async netFetch(
-    url: string,
-    init?: {
-      method?: string;
-      headers?: Record<string, string>;
-      body?: string;
+  async netFetch(url, init) {
+    try {
+      return await ipcRenderer.invoke('net:fetch', url, init);
+    } catch (error) {
+      return {
+        ok: false,
+        status: 0,
+        headers: {},
+        text: error instanceof Error ? error.message : String(error),
+      };
     }
-  ): Promise<{
-    ok: boolean;
-    status: number;
-    text: () => Promise<string>;
-    json: () => Promise<unknown>;
-    arrayBuffer: () => Promise<ArrayBuffer>;
-  }> {
-    return new Promise(async (resolve) => {
-      try {
-        const resp = await ipcRenderer.invoke('net:fetch', url, init);
-        resolve(resp);
-      } catch (err) {
-        resolve({
-          ok: false,
-          status: 0,
-          text: async () => String(err),
-          json: async () => ({}),
-          arrayBuffer: async () => new ArrayBuffer(0),
-        });
-      }
-    });
   },
 };
 

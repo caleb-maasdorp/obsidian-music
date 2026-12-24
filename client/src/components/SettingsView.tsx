@@ -30,6 +30,7 @@ import { getCrossfadeSeconds, MAX_CROSSFADE_SECONDS, setCrossfadeSeconds } from 
 import { SectionCard } from './common';
 import { SyncModal } from './SyncModal';
 import { ApiSettingsCard } from './ApiSettingsCard';
+import { PrivacyLockCard } from './PrivacyLockCard';
 
 const THEMES: Array<{ id: ThemeId; name: string; description: string; swatches: string[] }> = [
   {
@@ -304,42 +305,7 @@ export function SettingsView() {
         </section>
 
         {/* ===== Passcode & Privacy Lock ===== */}
-        <SectionCard>
-          <div className="mb-4 flex items-center gap-2.5">
-            <Hash size={18} className="text-[var(--accent)]" />
-            <h2 className="text-base font-bold">Passcode &amp; Privacy Lock</h2>
-            <p className="text-sm leading-relaxed text-[var(--text-muted)]">
-              Lock the app with a 4‑6 digit passcode. Access requires the passcode on
-              startup or when switching back from background.
-            </p>
-          </div>
-          <div className="grid grid-cols-2 gap-2">
-            <label className="flex flex-col items-start">
-              <input
-                type="range"
-                min={4}
-                max={6}
-                value={4}
-                className="w-24 accent-[var(--accent)]"
-                id="passcode-length"
-              />
-              <span className="text-xs text-[var(--text-muted)]">
-                Length
-              </span>
-            </label>
-            <label className="flex flex-col items-start">
-              <input
-                type="checkbox"
-                checked={false}
-                className="rounded border-[var(--border)] p-1"
-                id="passcodeEnabled"
-              />
-              <span className="text-xs text-[var(--text-muted)]">
-                Enable passcode
-              </span>
-            </label>
-          </div>
-        </SectionCard>
+        <PrivacyLockCard />
 
         {/* ===== Offline Storage & System Status ===== */}
         <SectionCard>

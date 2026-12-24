@@ -5,6 +5,9 @@ on:
   push:
     tags: ['v*']
 
+permissions:
+  contents: write
+
 jobs:
   build-ios-ipa:
     runs-on: macos-latest
@@ -17,9 +20,17 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: '20'
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            client/package-lock.json
+            server/package-lock.json
 
       - name: Install root dependencies
         run: npm install
+
+      - name: Install client dependencies
+        run: npm install --prefix client
 
       - name: Build client
         run: npm run build --prefix client
@@ -30,78 +41,97 @@ jobs:
       - name: Build server
         run: npm run build --prefix server
 
-      - name: Set up Capacitor
-        run: npx cap add ios
+      - name: Add Capacitor iOS platform
+        working-directory: client
+        run: |
+          if [ ! -d ios ]; then
+            npx cap add ios
+          fi
 
-      - name: Sync Capacitor iOS platform
+      - name: Sync Capacitor iOS project
+        working-directory: client
         run: npx cap sync ios
 
       - name: Inject Info.plist settings
         run: |
-          PLIST_IOS="ios/App/Info.plist"
+          PLIST_IOS="client/ios/App/App/Info.plist"
           if [ ! -f "$PLIST_IOS" ]; then
             echo "Info.plist not found at $PLIST_IOS"
             exit 1
           fi
-          # Enable background audio (UIBackgroundModes: audio)
-          /usr/libexec/PlistBuddy -c "Add :UIBackgroundModes array" "$PLIST_IOS" 2>/dev/null || true
-          /usr/libexec/PlistBuddy -c "Add :UIBackgroundModes:0 string audio" "$PLIST_IOS" 2>/dev/null || true
-          # Enable file sharing (UIFileSharingEnabled: true) so the user
-          # can access files in the iOS Files app.
-          /usr/libexec/PlistBuddy -c "Set :UIFileSharingEnabled true" "$PLIST_IOS" 2>/dev/null || \
-            /usr/libexec/PlistBuddy -c "Add :UIFileSharingEnabled bool true" "$PLIST_IOS"
+          PLIST_BUDDY=/usr/libexec/PlistBuddy
+
+          # Enable background audio (UIBackgroundModes: [audio])
+          if $PLIST_BUDDY -c "Set :UIBackgroundModes:0 audio" "$PLIST_IOS" 2>/dev/null; then
+            echo "UIBackgroundModes[0] already set to audio"
+          elif $PLIST_BUDDY -c "Add :UIBackgroundModes array" "$PLIST_IOS" 2>/dev/null; then
+            $PLIST_BUDDY -c "Add :UIBackgroundModes:0 string audio" "$PLIST_IOS"
+          else
+            $PLIST_BUDDY -c "Add :UIBackgroundModes:0 string audio" "$PLIST_IOS" 2>/dev/null || \
+              $PLIST_BUDDY -c "Set :UIBackgroundModes:0 audio" "$PLIST_IOS"
+          fi
+
+          # Enable file sharing so Obsidian Music appears in the iOS Files app.
+          if $PLIST_BUDDY -c "Set :UIFileSharingEnabled true" "$PLIST_IOS" 2>/dev/null; then
+            echo "UIFileSharingEnabled already present"
+          else
+            $PLIST_BUDDY -c "Add :UIFileSharingEnabled bool true" "$PLIST_IOS"
+          fi
+
+          # Allow HTTP-free local media playback / background modes consistency.
+          if ! $PLIST_BUDDY -c "Print :LSSupportsOpeningDocumentsInPlace" "$PLIST_IOS" >/dev/null 2>&1; then
+            $PLIST_BUDDY -c "Add :LSSupportsOpeningDocumentsInPlace bool true" "$PLIST_IOS"
+          fi
+
           echo "Info.plist updated: UIBackgroundModes=audio, UIFileSharingEnabled=true"
+          $PLIST_BUDDY -c "Print :UIBackgroundModes" "$PLIST_IOS"
+          $PLIST_BUDDY -c "Print :UIFileSharingEnabled" "$PLIST_IOS"
 
       - name: Build iOS app (unsigned archive)
+        working-directory: client/ios
         run: |
-          cd ios
           xcodebuild \
             -workspace App.xcworkspace \
             -scheme App \
             -configuration Release \
             -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
             archive \
-            -archivePath ObsidianMusic.xcarchive
-        working-directory: .
+            -archivePath "$PWD/ObsidianMusic.xcarchive"
 
-      - name: Package .ipa
+      - name: Package unsigned .ipa
         run: |
-          mkdir -p ipa/Payload
-          cp -R ios/build/Release-iphoneos/App.ipa ipa/Payload/App.app 2>/dev/null || true
-          # The Xcode archive may produce App.app inside the .ipa or .xcarchive
-          # Find the .app bundle
-          APP_BUNDLE=$(find ios/ObsidianMusic.xcarchive -name "*.app" -maxdepth 5 2>/dev/null | head -1)
-          if [ -n "$APP_BUNDLE" ]; then
-            rm -rf ipa/Payload/App.app
-            cp -R "$APP_BUNDLE" ipa/Payload/App.app
+          set -euo pipefail
+          APP_BUNDLE=$(find client/ios/ObsidianMusic.xcarchive/Products/Applications -maxdepth 1 -name "*.app" | head -n 1)
+          if [ -z "$APP_BUNDLE" ] || [ ! -d "$APP_BUNDLE" ]; then
+            echo "Could not find built .app bundle in archive"
+            find client/ios/ObsidianMusic.xcarchive -maxdepth 5
+            exit 1
           fi
-          cd ipa
-          zip -r ../ObsidianMusic-unsigned.ipa Payload
+          rm -rf ipa-build
+          mkdir -p ipa-build/Payload
+          cp -R "$APP_BUNDLE" ipa-build/Payload/App.app
+          cd ipa-build
+          zip -qry ../ObsidianMusic-unsigned.ipa Payload
           cd ..
-          rm -rf ipa
-          echo "IPA created: $(ls -lh ObsidianMusic-unsigned.ipa)"
+          rm -rf ipa-build
+          ls -lh ObsidianMusic-unsigned.ipa
 
       - name: Upload .ipa artifact
         uses: actions/upload-artifact@v4
         with:
           name: ObsidianMusic-unsigned.ipa
           path: ObsidianMusic-unsigned.ipa
+          if-no-files-found: error
 
-      - name: Create GitHub Release
+      - name: Publish GitHub Release with .ipa
         if: startsWith(github.ref, 'refs/tags/')
-        uses: actions/create-github-release@v1
+        uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ github.ref_name }}
-          release_name: Obsidian Music iOS ${{ github.ref_name }}
+          name: Obsidian Music iOS ${{ github.ref_name }}
           generate_release_notes: true
-
-      - name: Upload .ipa to GitHub Release
-        if: startsWith(github.ref, 'refs/tags/')
-        uses: actions/upload-release-asset@v1
-        with:
-          release_tag: ${{ github.ref_name }}
-          asset_name: ObsidianMusic-unsigned.ipa
-          asset_path: ObsidianMusic-unsigned.ipa
-          asset_content_type: application/octet-stream
+          files: ObsidianMusic-unsigned.ipa

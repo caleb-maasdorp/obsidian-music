@@ -12,6 +12,8 @@ import { ID3Writer } from 'browser-id3-writer';
 import type { ImageType } from 'browser-id3-writer';
 import type { Track } from '../types';
 import { API_BASE, proxyUrl, resolveApiUrl } from '../api/base';
+import { fetchTrackAudioStandalone, isStandaloneMode, saveTrackWithId3AndExport } from '../api/standalone';
+import { isNativePlatform, standaloneRequest } from '../api/standalone-core';
 import { apiSettingsHeaders } from './apiSettings';
 import { sanitizeFileName } from './format';
 import { getAudioBlob, saveAudioBlob } from './idb';
@@ -68,6 +70,17 @@ export async function fetchTrackAudio(track: Track): Promise<ResolvedAudio> {
     }
   }
 
+  if (isStandaloneMode()) {
+    const remote = await fetchTrackAudioStandalone(track);
+    const mime = remote.mime || 'audio/mpeg';
+    return {
+      blob: new Blob([remote.buffer], { type: mime }),
+      mime,
+      ext: extFromMime(mime, `track.${remote.ext}`),
+      fileName: `${sanitizeFileName(track.title)}.${remote.ext}`,
+    };
+  }
+
   if (!track.audioUrl) {
     throw new Error('This track has no playable audio URL.');
   }
@@ -112,6 +125,19 @@ async function resolveCoverData(coverArt: string | undefined): Promise<ArrayBuff
     return fetchAsArrayBuffer(coverArt);
   }
   if (coverArt.startsWith('http://') || coverArt.startsWith('https://')) {
+    if (isStandaloneMode()) {
+      try {
+        const httpsUrl = coverArt.replace(/^http:/i, 'https:');
+        const result = await standaloneRequest(httpsUrl, {
+          headers: { Accept: 'image/*,*/*' },
+          responseType: 'arraybuffer',
+          timeoutMs: 15000,
+        });
+        if (result.ok && result.buffer && result.buffer.byteLength > 16) return result.buffer;
+      } catch {
+        // Fall through to direct fetch.
+      }
+    }
     const direct = await fetchAsArrayBuffer(coverArt);
     if (direct) return direct;
     return fetchAsArrayBuffer(proxyUrl(coverArt));
@@ -205,6 +231,7 @@ function parseDispositionFilename(header: string | null): string | null {
  * Returns null for local/offline tracks that are tagged in the browser instead.
  */
 export function buildServerDownloadUrl(track: Track): string | null {
+  if (isStandaloneMode()) return null;
   if (track.source === 'local-device' || track.offline) return null;
   const params = new URLSearchParams();
   params.set('title', track.title || 'Untitled');
@@ -294,6 +321,16 @@ export async function downloadTrackFile(track: Track): Promise<string> {
 
   const audio = await fetchTrackAudio(track);
   const blob = await embedID3Tags(audio, track);
+  if (isStandaloneMode()) {
+    const fileName = `${fallbackBase}.${audio.ext}`;
+    if (isNativePlatform()) {
+      // Save into the app's Documents/Obsidian Music folder (iOS Files app).
+      await saveTrackWithId3AndExport(track, blob, undefined, fileName);
+    } else {
+      triggerBlobDownload(blob, fileName);
+    }
+    return fileName;
+  }
   const fileName = `${fallbackBase}.mp3`;
   triggerBlobDownload(blob, fileName);
   return fileName;
@@ -338,8 +375,12 @@ export async function downloadPlaylistFiles(
       // Local/offline tracks, or fallback when the server path fails.
       const audio = await fetchTrackAudio(track);
       const blob = await embedID3Tags(audio, track);
-      const fileName = `${prefix} - ${sanitizeFileName(track.title)} - ${sanitizeFileName(track.artist)}.mp3`;
-      triggerBlobDownload(blob, fileName);
+      const fileName = `${prefix} - ${sanitizeFileName(track.title)} - ${sanitizeFileName(track.artist)}.${audio.ext}`;
+      if (isStandaloneMode() && isNativePlatform()) {
+        await saveTrackWithId3AndExport(track, blob, undefined, fileName);
+      } else {
+        triggerBlobDownload(blob, fileName);
+      }
       result.ok += 1;
     } catch (error) {
       result.failed.push({ title: track.title, reason: error instanceof Error ? error.message : 'Download failed' });

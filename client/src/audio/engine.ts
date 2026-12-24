@@ -28,7 +28,7 @@ import { useStore, type AppState, type PlayerState } from '../store';
 import type { BandSettings, Track } from '../types';
 import { getAudioBlob } from '../utils/idb';
 import { getCrossfadeSeconds } from '../utils/playback';
-import { isStandaloneMode, searchSoundCloudStandalone, searchAudiomackStandalone, searchYouTubeStandalone, searchiTunesStandalone } from '../api/standalone';
+import { isStandaloneMode, resolveStandaloneStreamUrl } from '../api/standalone';
 
 const EQ_BANDS: Array<{ key: Exclude<keyof BandSettings, 'preamp'>; freq: number; type: BiquadFilterType }> = [
   { key: 'sixtyHz', freq: 60, type: 'lowshelf' },
@@ -373,39 +373,59 @@ function applySource(src: string, crossOrigin: boolean, token: number): void {
  * title, verifies the stream is live, and serves audio-only YouTube
  * streams via /api/youtube/audio-stream.
  */
+/** Converts a resolver payload into a Track so it can be stream-resolved on-device. */
+function payloadToEngineTrack(
+  base: Track,
+  payload: { source?: string; sourceId?: string; id?: string; audioUrl?: string; streamUrl?: string; shareUrl?: string },
+): Track {
+  const source = payload.source || base.source;
+  const sourceId = payload.sourceId || (payload.id || '').replace(/^[a-z-]+:/, '') || base.sourceId;
+  return {
+    ...base,
+    id: payload.id || `${source}:${sourceId}`,
+    source: source as Track['source'],
+    sourceId,
+    audioUrl: payload.audioUrl || payload.streamUrl || '',
+    streamUrl: payload.streamUrl || payload.audioUrl,
+    shareUrl: payload.shareUrl || base.shareUrl,
+  };
+}
+
+/** Resolves any track to a directly playable HTTPS URL entirely on-device. */
+async function resolveStandaloneTrackUrl(track: Track): Promise<string | null> {
+  if (track.source === 'local-device') return null;
+  try {
+    const direct = await resolveStandaloneStreamUrl(track);
+    if (direct) return direct;
+  } catch {
+    // Fall through to a metadata-driven search on-device.
+  }
+  if (!track.artist || !track.title) return null;
+  try {
+    const params = new URLSearchParams();
+    params.set('artist', track.artist);
+    params.set('title', track.title);
+    if (track.album) params.set('album', track.album);
+    if (track.duration > 0) params.set('duration', String(track.duration));
+    if (track.source === 'soundcloud' || track.source === 'audiomack' || track.source === 'youtube') {
+      params.set('excludeSource', track.source);
+    }
+    const data = await apiJson<{
+      matched?: boolean;
+      track?: { source?: string; sourceId?: string; id?: string; audioUrl?: string; streamUrl?: string; shareUrl?: string };
+    }>(`/api/stream/resolve?${params.toString()}`, { timeoutMs: 25000 });
+    if (!data.matched || !data.track) return null;
+    const candidate = payloadToEngineTrack(track, data.track);
+    return await resolveStandaloneStreamUrl(candidate);
+  } catch {
+    return null;
+  }
+}
+
 async function resolveFallbackStream(track: Track): Promise<string | null> {
   if (track.source === 'local-device') return null;
 
-  // If in standalone (on-device) mode, use on-device resolvers before
-  // falling back to the server API.
-  if (isStandaloneMode()) {
-    const title = track.title || '';
-
-    if (track.source === 'soundcloud') {
-      const results = await searchSoundCloudStandalone(title);
-      if (results.tracks && results.tracks.length > 0 && results.tracks[0].streamUrl) {
-        return results.tracks[0].streamUrl;
-      }
-    }
-    if (track.source === 'audiomack') {
-      const results = await searchAudiomackStandalone(title);
-      if (results.tracks && results.tracks.length > 0 && results.tracks[0].streamUrl) {
-        return results.tracks[0].streamUrl;
-      }
-    }
-    if (track.source === 'youtube') {
-      const results = await searchYouTubeStandalone(title);
-      if (results.tracks && results.tracks.length > 0 && results.tracks[0].streamUrl) {
-        return results.tracks[0].streamUrl;
-      }
-    }
-    if (track.source === 'itunes') {
-      const results = await searchiTunesStandalone(title);
-      if (results.tracks && results.tracks.length > 0 && results.tracks[0]?.streamUrl) {
-        return results.tracks[0].streamUrl;
-      }
-    }
-  }
+  if (isStandaloneMode()) return resolveStandaloneTrackUrl(track);
 
   const id = track.sourceId || (track.source ? track.id.replace(new RegExp(`^${track.source}:`), '') : '');
   const params = new URLSearchParams();
@@ -435,28 +455,6 @@ async function resolveFallbackStream(track: Track): Promise<string | null> {
 async function resolveAltSource(track: Track, excludeSource: string): Promise<string | null> {
   if (!track.artist || !track.title) return null;
 
-  // If in standalone (on-device) mode, try on-device resolvers first.
-  if (isStandaloneMode()) {
-    const title = track.title;
-
-    if (track.source === 'soundcloud') {
-      const results = await searchSoundCloudStandalone(title);
-      if (results.tracks && results.tracks.length > 0 && results.tracks[0].streamUrl) return results.tracks[0].streamUrl;
-    }
-    if (track.source === 'audiomack') {
-      const results = await searchAudiomackStandalone(title);
-      if (results.tracks && results.tracks.length > 0 && results.tracks[0].streamUrl) return results.tracks[0].streamUrl;
-    }
-    if (track.source === 'youtube') {
-      const results = await searchYouTubeStandalone(title);
-      if (results.tracks && results.tracks.length > 0 && results.tracks[0].streamUrl) return results.tracks[0].streamUrl;
-    }
-    if (track.source === 'itunes') {
-      const results = await searchiTunesStandalone(title);
-      if (results.tracks && results.tracks.length > 0 && results.tracks[0]?.streamUrl) return results.tracks[0].streamUrl;
-    }
-  }
-
   const params = new URLSearchParams();
   params.set('artist', track.artist);
   params.set('title', track.title);
@@ -464,12 +462,17 @@ async function resolveAltSource(track: Track, excludeSource: string): Promise<st
   if (track.duration > 0) params.set('duration', String(track.duration));
   if (excludeSource) params.set('excludeSource', excludeSource);
   try {
-    const data = await apiJson<{ matched?: boolean; track?: { audioUrl?: string; streamUrl?: string } }>(
-      `/api/stream/resolve?${params.toString()}`,
-      { timeoutMs: 25000 },
-    );
-    const url = data.track?.audioUrl || data.track?.streamUrl;
-    if (!data.matched || !url) return null;
+    const data = await apiJson<{
+      matched?: boolean;
+      track?: { source?: string; sourceId?: string; id?: string; audioUrl?: string; streamUrl?: string; shareUrl?: string };
+    }>(`/api/stream/resolve?${params.toString()}`, { timeoutMs: 25000 });
+    if (!data.matched || !data.track) return null;
+    if (isStandaloneMode()) {
+      const candidate = payloadToEngineTrack(track, data.track);
+      return await resolveStandaloneStreamUrl(candidate);
+    }
+    const url = data.track.audioUrl || data.track.streamUrl;
+    if (!url) return null;
     if (resolveApiUrl(url) === resolveApiUrl(track.audioUrl ?? '')) return null;
     return url;
   } catch {
@@ -512,60 +515,20 @@ async function loadTrack(track: Track, token: number): Promise<void> {
     const isSubsonic = track.source === 'subsonic' || track.source === 'navidrome';
     const isSoundCloud = track.source === 'soundcloud';
     const isAudiomack = track.source === 'audiomack';
-    const isYouTube = track.source === 'youtube';
     lastMeta = { token, track, usedDirect: isSubsonic, triedProxyFallback: false, triedSourceFallback: false };
 
     // ---- Standalone on-device resolver path ----
     if (isStandaloneMode()) {
-      if (isSoundCloud) {
-        // Use on-device SoundCloud search with auto‑extracted client_id.
-        const q = track.title || track.artist || '';
-        const results = await searchSoundCloudStandalone(q);
-        if (results.tracks && results.tracks.length > 0 && results.tracks[0].streamUrl) {
-          const resolved = resolveApiUrl(results.tracks[0].streamUrl);
-          applySource(resolved, true, token);
-        } else {
-          // Fall through to server‑side proxy or error below.
-        }
-        return;
+      const direct = await resolveStandaloneTrackUrl(track);
+      if (token !== loadToken) return;
+      if (!direct) {
+        throw new Error(`Could not find a playable stream for "${track.title}".`);
       }
-      if (isAudiomack) {
-        const q = track.title || track.artist || '';
-        const results = await searchAudiomackStandalone(q);
-        if (results.tracks && results.tracks.length > 0 && results.tracks[0].streamUrl) {
-          const resolved = resolveApiUrl(results.tracks[0].streamUrl);
-          applySource(resolved, true, token);
-        } else {
-          // Fall through.
-        }
-        return;
-      }
-      if (isYouTube) {
-        const q = track.title || track.artist || '';
-        const results = await searchYouTubeStandalone(q);
-        if (results.tracks && results.tracks.length > 0 && results.tracks[0].streamUrl) {
-          const resolved = resolveApiUrl(results.tracks[0].streamUrl);
-          applySource(resolved, true, token);
-        } else {
-          // Fall through.
-        }
-        return;
-      }
-      if (isSoundCloud || isAudiomack || isYouTube) {
-        // no-op – already handled above
-      }
-      if (track.source === 'itunes') {
-        const q = track.title || track.artist || '';
-        const results = await searchiTunesStandalone(q);
-        if (results.tracks && results.tracks.length > 0 && results.tracks[0].streamUrl) {
-          // iTunes provides a preview URL; use it as streamUrl.
-          const resolved = resolveApiUrl(results.tracks[0].streamUrl);
-          applySource(resolved, true, token);
-        } else {
-          // Fall through.
-        }
-        return;
-      }
+      lastMeta = { token, track, usedDirect: true, triedProxyFallback: true, triedSourceFallback: false };
+      // Direct CDN streams (SoundCloud/Audiomack/YouTube) do not send CORS
+      // headers, so load them without crossOrigin for reliable native playback.
+      applySource(direct, false, token);
+      return;
     }
 
     // ---- Original server‑side path (unchanged) ----
@@ -1068,6 +1031,43 @@ function attachAudioEvents(element: HTMLAudioElement): void {
     if (element !== audio) return;
     const meta = lastMeta;
     if (!meta || meta.token !== loadToken) return;
+
+    // Standalone: never touch the server proxy; retry once via another source.
+    if (isStandaloneMode()) {
+      const isRemote = meta.track.source !== 'local-device' && !meta.track.offline;
+      if (!meta.triedSourceFallback && isRemote && meta.track.artist && meta.track.title) {
+        meta.triedSourceFallback = true;
+        loading = true;
+        const knownSource = ['soundcloud', 'audiomack', 'youtube'].includes(meta.track.source)
+          ? meta.track.source
+          : 'soundcloud';
+        void (async () => {
+          const altUrl = await resolveAltSource(meta.track, knownSource);
+          if (altUrl && meta.token === loadToken) {
+            meta.track = { ...meta.track, audioUrl: altUrl };
+            applySource(altUrl, false, meta.token);
+            return;
+          }
+          if (meta.token !== loadToken) return;
+          loading = false;
+          const state = useStore.getState();
+          state.setPlaying(false);
+          if (lastNotifiedToken !== meta.token) {
+            lastNotifiedToken = meta.token;
+            state.notify(`Could not play "${meta.track.title}". The stream may be unavailable.`, 'error');
+          }
+        })();
+        return;
+      }
+      loading = false;
+      const state = useStore.getState();
+      state.setPlaying(false);
+      if (lastNotifiedToken !== meta.token) {
+        lastNotifiedToken = meta.token;
+        state.notify(`Could not play "${meta.track.title}". The stream may be unavailable.`, 'error');
+      }
+      return;
+    }
 
     // Subsonic servers normally send CORS headers; if not, retry the stream through our proxy.
     if (meta.usedDirect && !meta.triedProxyFallback && meta.track.audioUrl) {

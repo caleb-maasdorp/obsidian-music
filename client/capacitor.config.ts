@@ -10,8 +10,6 @@
  * - UIBackgroundModes (audio) will be injected into Info.plist by the
  *   GitHub Actions workflow (build-ios-ipa.yml).
  */
-import 'capacitor/patient-capacitor';
-
 export default {
   appId: 'com.obsidian.music',
   appName: 'Obsidian Music',
