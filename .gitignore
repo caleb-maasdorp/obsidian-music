@@ -2,17 +2,14 @@
 # Desktop installer build output
 /dist/
 
-# Runtime media cache
-server/data/sc-cache/
+# Runtime media cache and sync sessions
+server/data/
 
 # Dependencies
 node_modules/
 
 # TypeScript build output
 server/dist/
-
-# Runtime sync sessions
-server/data/sync-sessions.json
 
 # Local environment files, logs and Vercel metadata
 server/.env

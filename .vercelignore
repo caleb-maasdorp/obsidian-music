@@ -1,0 +1,10 @@
+# Local runtime caches, secrets, and logs are never part of a deployment.
+server/data
+server/.env
+server/.env.*
+client/.env
+client/.env.*
+server/server-start.log
+*.log
+.vercel
+dist

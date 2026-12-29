@@ -1,0 +1,10 @@
+{
+  "appId": "com.obsidian.music",
+  "appName": "Obsidian Music",
+  "webDir": "dist",
+  "plugins": {
+    "CapacitorHttp": {
+      "enabled": true
+    }
+  }
+}
