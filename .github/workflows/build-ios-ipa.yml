@@ -13,7 +13,8 @@ jobs:
   build-ios-ipa:
     # Pin macOS 15 / Xcode 16.4: Capacitor 6.2 is validated against Xcode 15-16
     # and this SDK still deploys back to iOS 15 (needed by the iPhone 6s on 15.8).
-    runs-on: macos-15
+    # Use the Intel image so the build is not blocked by arm64 runner capacity.
+    runs-on: macos-15-intel
 
     steps:
       - name: Checkout repository
