@@ -3,6 +3,7 @@ name: Build Obsidian Music iOS .ipa
 on:
   workflow_dispatch: {}
   push:
+    branches: [main]
     tags: ['v*']
 
 permissions:
@@ -10,7 +11,9 @@ permissions:
 
 jobs:
   build-ios-ipa:
-    runs-on: macos-latest
+    # Pin macOS 15 / Xcode 16.4: Capacitor 6.2 is validated against Xcode 15-16
+    # and this SDK still deploys back to iOS 15 (needed by the iPhone 6s on 15.8).
+    runs-on: macos-15
 
     steps:
       - name: Checkout repository
@@ -47,6 +50,17 @@ jobs:
       - name: Sync Capacitor iOS project
         working-directory: client
         run: npx cap sync ios
+
+      - name: Target iOS 15.0 for iPhone 6s (iOS 15.8)
+        run: |
+          set -euo pipefail
+          # Capacitor 6 templates default to iOS 13.0. Raise the app + Podfile to
+          # iOS 15.0 so the archive builds cleanly on the pinned Xcode 16.4 SDK
+          # while still installing on an iPhone 6s running iOS 15.8.
+          sed -i '' "s/platform :ios, '13.0'/platform :ios, '15.0'/" client/ios/App/Podfile
+          sed -i '' 's/IPHONEOS_DEPLOYMENT_TARGET = 13.0;/IPHONEOS_DEPLOYMENT_TARGET = 15.0;/g' client/ios/App/App.xcodeproj/project.pbxproj
+          grep -n "platform :ios" client/ios/App/Podfile
+          grep -n "IPHONEOS_DEPLOYMENT_TARGET" client/ios/App/App.xcodeproj/project.pbxproj
 
       - name: Inject Info.plist settings
         run: |
@@ -92,6 +106,7 @@ jobs:
             -configuration Release \
             -sdk iphoneos \
             -destination 'generic/platform=iOS' \
+            IPHONEOS_DEPLOYMENT_TARGET=15.0 \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY="" \
