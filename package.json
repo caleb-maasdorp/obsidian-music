@@ -4,6 +4,9 @@
   "version": "0.0.0",
   "type": "module",
   "main": "electron/main.cjs",
+  "engines": {
+    "node": "22.x"
+  },
   "scripts": {
     "build": "node scripts/prepare-win-codesign.cjs && npm run build --prefix client && npm run build --prefix server && electron-builder --win nsis",
     "dist:win": "node scripts/prepare-win-codesign.cjs && npm run build --prefix client && npm run build --prefix server && electron-builder --win nsis",

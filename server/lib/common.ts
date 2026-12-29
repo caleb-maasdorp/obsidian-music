@@ -3,6 +3,7 @@
  */
 
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -13,15 +14,22 @@ export const USER_AGENT =
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-/** Locates the server/data directory both when running .ts directly and from dist/. */
+/** Locates a writable data directory (serverless platforms only allow writes to tmp). */
 export function resolveDataDir(): string {
+  const configured = (process.env.OBSIDIAN_DATA_DIR || '').trim();
+  if (configured) return configured;
+
+  const serverless = Boolean(
+    process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME || process.env.NETLIFY,
+  );
+  if (serverless) return path.join(os.tmpdir(), 'obsidian-music-data');
+
   const candidates = [
-    process.env.OBSIDIAN_DATA_DIR || '',
     path.resolve(__dirname, '..', 'data'),
     path.resolve(__dirname, '..', '..', 'data'),
     path.resolve(process.cwd(), 'data'),
     path.resolve(process.cwd(), 'server', 'data'),
-  ].filter(Boolean);
+  ];
   for (const candidate of candidates) {
     try {
       if (fs.existsSync(candidate)) return candidate;

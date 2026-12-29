@@ -13,3 +13,9 @@ server/dist/
 
 # Runtime sync sessions
 server/data/sync-sessions.json
+
+# Local environment files, logs and Vercel metadata
+server/.env
+client/.env
+.vercel
+*.log

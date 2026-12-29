@@ -22,6 +22,7 @@ import {
   hashString,
   mapLimit,
   normalizeText,
+  resolveDataDir,
   tokenize,
   type ClientTrack,
 } from './lib/common.ts';
@@ -90,13 +91,24 @@ import {
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
+const isServerlessRuntime = Boolean(
+  process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME || process.env.NETLIFY,
+);
 
-const envPath = path.join(__dirname, '.env');
-const envExamplePath = path.join(__dirname, '.env.example');
-if (!fs.existsSync(envPath) && fs.existsSync(envExamplePath)) {
-  fs.copyFileSync(envExamplePath, envPath);
+const envCandidates = [
+  path.join(__dirname, '.env'),
+  path.resolve(__dirname, '..', '.env'),
+];
+const envPath = envCandidates.find((candidate) => fs.existsSync(candidate)) || envCandidates[0];
+const envExamplePath = path.resolve(__dirname, '..', '.env.example');
+if (!isServerlessRuntime && !fs.existsSync(envPath) && fs.existsSync(envExamplePath)) {
+  try {
+    fs.copyFileSync(envExamplePath, envPath);
+  } catch (error) {
+    console.error('[env] could not create .env from example:', error);
+  }
 }
-dotenv.config({ path: envPath });
+dotenv.config({ path: envPath, quiet: true });
 
 const app = express();
 const PORT = Number.parseInt(process.env.PORT ?? '4000', 10) || 4000;
@@ -2060,6 +2072,95 @@ function readDownloadParams(req: Request): Record<string, string> {
   };
 }
 
+/**
+ * Fetches a YouTube audio-only stream into memory using the same resolver as
+ * /api/youtube/audio-stream. Avoids calling our own HTTP server, which does
+ * not exist when the app runs as a Vercel serverless function.
+ */
+async function fetchYouTubeAudioBuffer(videoId: string): Promise<AudioPayload> {
+  if (!/^[A-Za-z0-9_-]{6,15}$/.test(videoId)) {
+    throw new Error('Provide a valid YouTube videoId');
+  }
+  const format = await resolveAudioStream(videoId);
+  const upstream = await fetch(format.url, {
+    redirect: 'follow',
+    signal: AbortSignal.timeout(120000),
+    headers: { 'User-Agent': USER_AGENT, Accept: '*/*' },
+  });
+  if (!upstream.ok && upstream.status !== 206) {
+    throw new Error(`YouTube audio stream responded with HTTP ${upstream.status}`);
+  }
+  const buffer = Buffer.from(await upstream.arrayBuffer());
+  if (buffer.length < 512) throw new Error('YouTube audio stream was empty');
+  const headerMime = (upstream.headers.get('content-type') || '').split(';')[0]?.trim() ?? '';
+  const isWebm = headerMime.includes('webm') || format.ext === 'webm';
+  return {
+    buffer,
+    mime: headerMime || format.contentType || 'audio/mp4',
+    ext: isWebm ? 'webm' : 'm4a',
+    isMp3: false,
+  };
+}
+
+/** True when a download URL points at one of this server's own /api/ handlers. */
+function isInternalApiUrl(raw: string): boolean {
+  if (raw.startsWith('/api/')) return true;
+  try {
+    const parsed = new URL(raw);
+    return (
+      parsed.pathname.startsWith('/api/') &&
+      ['localhost', '127.0.0.1', '::1', '[::1]'].includes(parsed.hostname)
+    );
+  } catch {
+    return false;
+  }
+}
+
+/** Resolves an internal /api/ stream URL directly, without a localhost round-trip. */
+async function fetchInternalApiAudio(rawUrl: string, req: Request): Promise<AudioPayload> {
+  const parsed = new URL(rawUrl, 'http://internal.invalid');
+  if (parsed.pathname === '/api/youtube/audio-stream') {
+    return fetchYouTubeAudioBuffer(parsed.searchParams.get('videoId') || '');
+  }
+  if (parsed.pathname === '/api/soundcloud/stream') {
+    const id =
+      parsed.searchParams.get('id') ||
+      parsed.searchParams.get('trackId') ||
+      parsed.searchParams.get('url') ||
+      '';
+    if (!id) throw new Error('Missing SoundCloud id');
+    const fetched = await fetchSoundCloudAudio(id, soundCloudOverride(req));
+    return { buffer: fetched.buffer, mime: fetched.mime, ext: fetched.ext, isMp3: fetched.ext === 'mp3' };
+  }
+  if (parsed.pathname === '/api/audiomack/stream') {
+    const id = parsed.searchParams.get('id') || '';
+    if (!id) throw new Error('Missing Audiomack id');
+    return fetchAudiomackAudio(id);
+  }
+  throw new Error(`Unsupported internal audio URL: ${parsed.pathname}`);
+}
+
+/** Writes a buffered response in chunks so Vercel treats it as a streamed response. */
+async function sendBufferStreamed(res: Response, buffer: Buffer): Promise<void> {
+  const chunkSize = 256 * 1024;
+  for (let offset = 0; offset < buffer.length; offset += chunkSize) {
+    if (res.destroyed) return;
+    const chunk = buffer.subarray(offset, Math.min(offset + chunkSize, buffer.length));
+    if (!res.write(chunk)) {
+      await new Promise<void>((resolve) => {
+        const done = () => {
+          res.off('drain', done);
+          res.off('close', done);
+          resolve();
+        };
+        res.once('drain', done);
+        res.once('close', done);
+      });
+    }
+  }
+  res.end();
+}
+
 /** Tier 3: fetches plain or synced lyrics from lrclib.net (best effort). */
 async function fetchLrclibLyrics(title: string, artist: string): Promise<string> {
   const params = new URLSearchParams({ track_name: title, artist_name: artist });
@@ -2116,22 +2217,10 @@ async function handleDownload(req: Request, res: Response): Promise<void> {
     } else if (source === 'audiomack' && id) {
       audio = await fetchAudiomackAudio(id);
     } else if (source === 'youtube' && id) {
-      // Internal fetch of our own audio-stream proxy (m4a preferred, webm fallback).
-      const streamRes = await fetch(
-        `http://127.0.0.1:${PORT}/api/youtube/audio-stream?videoId=${encodeURIComponent(id)}`,
-        { headers: { 'User-Agent': USER_AGENT }, signal: AbortSignal.timeout(120000) },
-      );
-      if (!streamRes.ok || !streamRes.body) {
-        throw new Error(`YouTube audio stream responded with HTTP ${streamRes.status}`);
-      }
-      const buffer = Buffer.from(await streamRes.arrayBuffer());
-      if (buffer.length < 512) throw new Error('YouTube audio stream was empty');
-      const headerMime = (streamRes.headers.get('content-type') || '').split(';')[0]?.trim() ?? '';
-      const isWebm = headerMime.includes('webm');
-      audio = { buffer, mime: headerMime || 'audio/mp4', ext: isWebm ? 'webm' : 'm4a', isMp3: false };
+      // Download the audio-only stream directly (m4a preferred, webm fallback).
+      audio = await fetchYouTubeAudioBuffer(id);
     } else if (url) {
-      const target = url.startsWith('/api/') ? `http://127.0.0.1:${PORT}${url}` : url;
-      audio = await fetchRemoteAudio(target);
+      audio = isInternalApiUrl(url) ? await fetchInternalApiAudio(url, req) : await fetchRemoteAudio(url);
     } else {
       res.status(400).json({ error: 'Provide source=soundcloud|audiomack|youtube&id= or url=' });
       return;
@@ -2202,7 +2291,7 @@ async function handleDownload(req: Request, res: Response): Promise<void> {
     res.setHeader('x-obsidian-tagged', prepared.tagged ? 'true' : 'false');
     res.setHeader('x-obsidian-cover-embedded', prepared.coverEmbedded ? 'true' : 'false');
     res.setHeader('x-obsidian-lyrics-embedded', prepared.lyricsEmbedded ? 'true' : 'false');
-    res.end(prepared.buffer);
+    await sendBufferStreamed(res, prepared.buffer);
   } catch (error) {
     console.error('[download] failed:', error);
     if (!res.headersSent) res.status(502).json({ error: errorMessage(error) || 'Download failed' });
@@ -2576,7 +2665,7 @@ interface SyncRoom {
   state: SyncStatePayload;
 }
 
-const SYNC_DATA_DIR = (process.env.OBSIDIAN_DATA_DIR || '').trim() || path.join(__dirname, 'data');
+const SYNC_DATA_DIR = resolveDataDir();
 const SYNC_FILE = path.join(SYNC_DATA_DIR, 'sync-sessions.json');
 const SYNC_TTL_MS = 15 * 60 * 1000;
 const MAX_SYNC_LIBRARY = 5000;
@@ -3029,11 +3118,21 @@ app.use('/api', (_req: Request, res: Response) => {
 
 // In the Electron layout the client dist is bundled next to the server.
 // The OBSIDIAN_STATIC_DIR env var overrides the default location.
+const staticCandidates = [
+  process.env.OBSIDIAN_STATIC_DIR || '',
+  path.resolve(__dirname, '..', 'client', 'dist'),
+  path.resolve(__dirname, '..', '..', 'client', 'dist'),
+].filter(Boolean);
 const obsidianStaticDir =
-  process.env.OBSIDIAN_STATIC_DIR ||
-  path.resolve(__dirname, '..', 'client', 'dist');
+  staticCandidates.find((candidate) => {
+    try {
+      return fs.existsSync(path.join(candidate, 'index.html'));
+    } catch {
+      return false;
+    }
+  }) || staticCandidates[0];
 
-if (fs.existsSync(obsidianStaticDir)) {
+if (obsidianStaticDir && fs.existsSync(obsidianStaticDir)) {
   const indexHtml = path.join(obsidianStaticDir, 'index.html');
   app.use(express.static(obsidianStaticDir, { index: false }));
   // SPA fallback for client-side routes (Express 5 rejects app.get('*')).
@@ -3054,19 +3153,35 @@ if (fs.existsSync(obsidianStaticDir)) {
   });
 }
 
-// Start server
-const server = app.listen(PORT, HOST, () => {
-  console.log(`Obsidian Music API v${VERSION} listening on http://localhost:${PORT}`);
-  console.log(`  Health check: http://localhost:${PORT}/api/health`);
-  console.log(`  SoundCloud  : /api/soundcloud/search, /api/soundcloud/trending, /api/soundcloud/stream`);
-  console.log(`  Audiomack   : /api/audiomack/search, /api/audiomack/trending, /api/audiomack/stream`);
-  console.log(`  YouTube     : /api/youtube/search`);
-  console.log(`  Playlists   : /api/playlists/search, /api/playlists/tracks`);
-  console.log(`  Metadata    : /api/metadata/enrich (iTunes)`);
-  console.log(`  Downloads   : /api/download (tagged ID3v2.3)`);
-  console.log(`  Lyrics      : /api/lrclib/search`);
-  console.log(`  AI Playlist : /api/ai/playlist (POST)`);
-});
+// Start server (skipped when imported by the Vercel serverless entry point).
+function startServer() {
+  const instance = app.listen(PORT, HOST, () => {
+    console.log(`Obsidian Music API v${VERSION} listening on http://localhost:${PORT}`);
+    console.log(`  Health check: http://localhost:${PORT}/api/health`);
+    console.log(`  SoundCloud  : /api/soundcloud/search, /api/soundcloud/trending, /api/soundcloud/stream`);
+    console.log(`  Audiomack   : /api/audiomack/search, /api/audiomack/trending, /api/audiomack/stream`);
+    console.log(`  YouTube     : /api/youtube/search`);
+    console.log(`  Playlists   : /api/playlists/search, /api/playlists/tracks`);
+    console.log(`  Metadata    : /api/metadata/enrich (iTunes)`);
+    console.log(`  Downloads   : /api/download (tagged ID3v2.3)`);
+    console.log(`  Lyrics      : /api/lrclib/search`);
+    console.log(`  AI Playlist : /api/ai/playlist (POST)`);
+  });
+
+  instance.on('error', (error: NodeJS.ErrnoException) => {
+    if (error.code === 'EADDRINUSE') {
+      console.error(`Port ${PORT} is already in use. Stop the other process or set PORT in server/.env.`);
+      process.exit(1);
+    }
+    throw error;
+  });
+
+  return instance;
+}
+
+const isEntryPoint =
+  Boolean(process.argv[1]) && path.resolve(process.argv[1]) === path.resolve(__filename);
+const server = isEntryPoint && !isServerlessRuntime ? startServer() : undefined;
 
 process.on('unhandledRejection', (reason, promise) => {
   console.error('[server] Unhandled rejection at:', promise, 'reason:', reason);
@@ -3076,12 +3191,5 @@ process.on('uncaughtException', (error) => {
   console.error('[server] Uncaught exception:', error);
 });
 
-server.on('error', (error: NodeJS.ErrnoException) => {
-  if (error.code === 'EADDRINUSE') {
-    console.error(`Port ${PORT} is already in use. Stop the other process or set PORT in server/.env.`);
-    process.exit(1);
-  }
-  throw error;
-});
-
-export { app, server };
+export { app, server, startServer };
+export default app;
