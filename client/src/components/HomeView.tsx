@@ -180,6 +180,10 @@ export function HomeView() {
   const currentTrackId = useStore((state) => state.player.currentTrack?.id);
 
   const [taste, setTaste] = useState<TasteProfile>(() => loadTaste());
+  const externalEntries = useMemo(
+    () => [...taste.spotifyEntries, ...taste.lastfmEntries],
+    [taste.spotifyEntries, taste.lastfmEntries],
+  );
   const [showSyncPanel, setShowSyncPanel] = useState(false);
   const [showNewReleases, setShowNewReleases] = useState(false);
   const [showStats, setShowStats] = useState(false);
@@ -220,7 +224,7 @@ export function HomeView() {
       const seeds = [
         ...activeTaste.followedArtists,
         ...activeTaste.seeds,
-        ...topArtistsFromEntries(activeTaste.spotifyEntries, 4),
+        ...topArtistsFromEntries([...activeTaste.spotifyEntries, ...activeTaste.lastfmEntries], 4),
         ...historyArtists(4),
       ]
         .map((seed) => seed.trim())
@@ -289,7 +293,7 @@ export function HomeView() {
     setTrendingLoading(true);
     try {
       const seedQueries = [
-        ...topArtistsFromEntries(activeTaste.spotifyEntries, 2),
+        ...topArtistsFromEntries([...activeTaste.spotifyEntries, ...activeTaste.lastfmEntries], 2),
         ...activeTaste.seeds.slice(0, 2),
         ...historyArtists(2),
       ]
@@ -347,6 +351,20 @@ export function HomeView() {
     void fetchFollowedReleases(activeTaste.followedArtists);
     void fetchTrending(activeTaste);
   };
+
+  // Refresh shelves when Spotify / Last.fm background sync updates the taste profile.
+  useEffect(() => {
+    const onTasteChanged = () => {
+      const next = loadTaste();
+      setTaste(next);
+      setSoundcloudInput(next.soundcloudUsername);
+      setYoutubeInput(next.youtubePlaylistUrl);
+      refreshAll(next);
+    };
+    window.addEventListener('obsidian-taste-changed', onTasteChanged);
+    return () => window.removeEventListener('obsidian-taste-changed', onTasteChanged);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const updateTasteState = (next: TasteProfile) => {
     setTaste(next);
@@ -537,7 +555,7 @@ export function HomeView() {
 
     const names: string[] = [
       ...taste.followedArtists,
-      ...topArtistsFromEntries(taste.spotifyEntries, 10),
+      ...topArtistsFromEntries(externalEntries, 10),
       ...historyArtists(10),
       ...taste.seeds,
       ...recommendedArtists.map((artist) => artist.name),
@@ -554,7 +572,7 @@ export function HomeView() {
         coverArt: match?.coverArt,
       };
     });
-  }, [taste.followedArtists, taste.spotifyEntries, taste.seeds, recommendedArtists]);
+  }, [taste.followedArtists, externalEntries, taste.seeds, recommendedArtists]);
 
   const followedAlbumShelf = useMemo(() => {
     const seen = new Set<string>();
@@ -747,8 +765,9 @@ export function HomeView() {
                 <Sparkles size={17} className="text-emerald-400" /> Taste DNA Sync
               </h2>
               <p className="mt-1 max-w-2xl text-xs leading-relaxed text-zinc-400">
-                Sync a public SoundCloud profile, upload a Spotify export (Exportify CSV or JSON), or paste a public
-                YouTube Music playlist. Everything stays in your browser and powers the shelves below.
+                Sync a public SoundCloud profile, upload a Spotify export (Exportify CSV or JSON), paste a public
+                YouTube Music playlist, or connect Spotify / Last.fm accounts in Settings for automatic library
+                updates. Everything stays in your browser and powers the shelves below.
               </p>
             </div>
             {taste.seeds.length > 0 ? (
@@ -815,7 +834,9 @@ export function HomeView() {
                   <p className="truncate text-[11px] text-zinc-500">
                     {taste.spotifyFileName
                       ? `Synced: ${taste.spotifyFileName} (${taste.spotifyEntries.length} tracks)`
-                      : 'Exportify CSV or JSON export'}
+                      : taste.spotifyEntries.length > 0
+                        ? `Synced ${taste.spotifyEntries.length} tracks`
+                        : 'Exportify CSV/JSON or account in Settings'}
                   </p>
                 </div>
               </div>
@@ -875,6 +896,19 @@ export function HomeView() {
                 </button>
               </div>
             </form>
+          </div>
+
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-white/[0.08] bg-black/20 px-4 py-3">
+            <div className="min-w-0">
+              <p className="text-xs font-bold">Automatic Spotify &amp; Last.fm library sync</p>
+              <p className="mt-0.5 text-[11px] text-zinc-500">
+                Connect an account once in Settings and new liked, loved, recent and top tracks are matched into your
+                library automatically.
+              </p>
+            </div>
+            <button type="button" className="btn btn-sm" onClick={() => setActiveView('settings')}>
+              <Link2 size={13} /> Connect accounts
+            </button>
           </div>
         </section>
       ) : null}

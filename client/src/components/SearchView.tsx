@@ -195,7 +195,7 @@ export function SearchView() {
     };
     taste.followedArtists.forEach((a) => addArtist(a, 3));
     taste.seeds.forEach((s) => addArtist(s, 2));
-    taste.spotifyEntries.slice(0, 20).forEach((e) => addArtist(e.artist, 1));
+    [...taste.spotifyEntries, ...taste.lastfmEntries].slice(0, 20).forEach((e) => addArtist(e.artist, 1));
     library.slice(0, 50).forEach((t) => addArtist(t.artist, 1));
     Object.entries(stats.artists).forEach(([name, stat]) => {
       if (stat.plays > 0) addArtist(name, 1);
@@ -227,7 +227,7 @@ export function SearchView() {
       .map((v) => v.name);
 
     return { topArtists, topGenres };
-  }, [taste.followedArtists, taste.seeds, taste.spotifyEntries, library, stats]);
+  }, [taste.followedArtists, taste.seeds, taste.spotifyEntries, taste.lastfmEntries, library, stats]);
 
   const runSearch = async (nextQuery: string, nextTab: Tab, nextSources: SourceFilter[]) => {
     const trimmed = nextQuery.trim();

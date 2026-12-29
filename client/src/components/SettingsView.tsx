@@ -31,6 +31,7 @@ import { SectionCard } from './common';
 import { SyncModal } from './SyncModal';
 import { ApiSettingsCard } from './ApiSettingsCard';
 import { PrivacyLockCard } from './PrivacyLockCard';
+import { StreamingConnectionsCard } from './StreamingConnectionsCard';
 
 const THEMES: Array<{ id: ThemeId; name: string; description: string; swatches: string[] }> = [
   {
@@ -159,7 +160,7 @@ export function SettingsView() {
         <div>
           <h1 className="text-2xl font-bold tracking-tight sm:text-[28px]">Settings</h1>
           <p className="mt-1 text-sm text-[var(--text-muted)]">
-            Appearance, playback, AI keys, device sync and offline storage.
+            Appearance, playback, streaming accounts, AI keys, device sync and offline storage.
           </p>
         </div>
       </div>
@@ -272,6 +273,9 @@ export function SettingsView() {
 
         {/* ===== AI & API Keys ===== */}
         <ApiSettingsCard />
+
+        {/* ===== Streaming Accounts (Spotify / Last.fm) ===== */}
+        <StreamingConnectionsCard />
 
         {/* ===== Device Sync ===== */}
         <section className="rounded-2xl border border-white/[0.08] bg-white/[0.03] p-5">

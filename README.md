@@ -23,6 +23,7 @@ paywall bypassing.
 | **Lyrics** | LRCLIB lookup through the API server, LRC parsing, IndexedDB cache, time-synced clickable lines, manual search and custom lyrics editor. |
 | **Player & EQ** | HTML5 `<audio>` + `navigator.mediaSession`, shuffle, repeat off/all/one, playback speed 0.75×–1.5×, 5-band Web Audio EQ with preamp and presets. |
 | **Spotify recovery** | Upload an Exportify CSV or Spotify JSON export; each entry is matched via iTunes metadata against SoundCloud, Audiomack and YouTube using title/artist/duration matching and becomes a playlist. Unmatched titles are kept for reference. |
+| **Streaming accounts** | Connect **Spotify** (OAuth PKCE) or **Last.fm** (API key + shared secret) in Settings → Streaming Accounts. Background sync pulls Liked/Loved, Recently Played, Top Tracks and playlists, matches only new tracks into your library, and keeps a synced playlist plus the taste profile up to date. |
 | **UI** | Sidebar and mobile dock with Home, Search, Playlists, Library and Settings; dark glass cards; themes Obsidian Glass, Spotify Emerald and Midnight Vinyl; installable PWA. |
 
 ---
@@ -207,7 +208,25 @@ Expansion Engine (15 curated queries resolved across SoundCloud and Audiomack).
 - Up to the first 40 entries are matched through `/api/spotify/match`: iTunes metadata lookup plus
   duration-aware matching across SoundCloud, Audiomack and YouTube. Matched tracks are added to the
   library and form an `imported` playlist; unmatched titles are kept for reference.
-- The app never contacts Spotify or touches Spotify streams.
+- The app never plays Spotify streams; audio always comes from SoundCloud, Audiomack, YouTube or local files.
+
+### Streaming Accounts (Spotify & Last.fm auto-sync)
+Settings → **Streaming Accounts** keeps your library updated from your other listening platforms:
+
+- **Spotify** — create a free app in the [Spotify Developer Dashboard](https://developer.spotify.com/dashboard),
+  paste its **Client ID**, and add the exact **Redirect URI** shown in Settings to the app's Redirect URIs.
+  Connect with OAuth 2.0 + PKCE (no client secret or password is stored). Sync reads Liked Songs, Recently
+  Played, Top Tracks and your playlists.
+- **Last.fm** — create an API account at [last.fm/api/account/create](https://www.last.fm/api/account/create),
+  paste the **API key** and **shared secret**, then connect with Last.fm's official auth flow. Sync reads
+  Recent Tracks, Loved Tracks and Top Tracks.
+- **How matching works** — only tracks not already in your library are sent through the existing
+  `/api/spotify/match` pipeline (iTunes metadata + duration-aware SoundCloud/Audiomack/YouTube matching),
+  batched by the "New tracks to match per sync" limit. Matched tracks are added to the library and kept in a
+  `Spotify Sync` / `Last.fm Sync` playlist; the Home/Search taste profile and artist shelves update too.
+- **Automatic sync** — on by default (configurable interval and batch size); runs on app launch, when the
+  app returns to the foreground, on reconnect, and every few minutes while open. Credentials/tokens stay
+  only in this device's `localStorage`; no server route or `.env` key is required.
 
 ---
 
@@ -217,10 +236,20 @@ Expansion Engine (15 curated queries resolved across SoundCloud and Audiomack).
 1. Build the client and start the server (single origin).
 2. Open <http://localhost:4000> in Edge/Chrome and install from the address bar.
 
-### iOS 15.8 (Safari)
+### iOS 15.8 (Safari PWA)
 1. Serve the built client over HTTPS (or localhost) and open in Safari.
 2. **Share → Add to Home Screen**.
 3. Library audio is stored in IndexedDB; downloads appear in **Files → Downloads**.
+
+### iPhone 6s iOS 15.8 native `.ipa` via GitHub Actions
+1. Push to `main` (or create a `v*` tag) and run the **Build Obsidian Music iOS .ipa** workflow.
+2. The workflow builds an unsigned `ObsidianMusic-unsigned.ipa` on a macOS runner and publishes it to the
+   `ios-latest` GitHub Release (tag pushes publish a versioned release). Download it from Release assets or
+   the workflow Artifacts.
+3. The `.ipa` is unsigned, so install it on the iPhone 6s with a sideloading tool such as AltStore or
+   Sideloadly using your Apple ID (free provisioning expires after 7 days and requires trusting the developer
+   profile in Settings → General → VPN & Device Management). The app itself supports iOS 15.8 because it
+   uses the standalone on-device resolvers and the `safari15` web build target.
 
 ### iOS 15.8 compatibility choices
 - Avoided: `@layer`, `:has()`, subgrid, `dvh`/`svh`/`lvh`, `color-mix()`, CSS nesting.

@@ -13,6 +13,8 @@ export interface TasteProfile {
   soundcloudTrackCount: number;
   spotifyFileName: string;
   spotifyEntries: SpotifyEntry[];
+  lastfmUsername: string;
+  lastfmEntries: SpotifyEntry[];
   youtubePlaylistUrl: string;
   youtubePlaylistTitle: string;
   youtubeTrackCount: number;
@@ -32,6 +34,8 @@ export const EMPTY_TASTE: TasteProfile = {
   soundcloudTrackCount: 0,
   spotifyFileName: '',
   spotifyEntries: [],
+  lastfmUsername: '',
+  lastfmEntries: [],
   youtubePlaylistUrl: '',
   youtubePlaylistTitle: '',
   youtubeTrackCount: 0,
@@ -59,6 +63,8 @@ export function loadTaste(): TasteProfile {
       soundcloudTrackCount: Number(parsed.soundcloudTrackCount) || 0,
       spotifyFileName: asString(parsed.spotifyFileName),
       spotifyEntries: Array.isArray(parsed.spotifyEntries) ? (parsed.spotifyEntries as SpotifyEntry[]) : [],
+      lastfmUsername: asString(parsed.lastfmUsername),
+      lastfmEntries: Array.isArray(parsed.lastfmEntries) ? (parsed.lastfmEntries as SpotifyEntry[]) : [],
       youtubePlaylistUrl: asString(parsed.youtubePlaylistUrl),
       youtubePlaylistTitle: asString(parsed.youtubePlaylistTitle),
       youtubeTrackCount: Number(parsed.youtubeTrackCount) || 0,
@@ -87,6 +93,16 @@ export function saveTaste(profile: TasteProfile): void {
     window.localStorage.setItem(KEY, JSON.stringify(profile));
   } catch {
     // localStorage can be unavailable in private modes; Home still works in memory.
+  }
+}
+
+/** Let open views know that a background sync updated the taste profile. */
+export function notifyTasteChanged(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.dispatchEvent(new Event('obsidian-taste-changed'));
+  } catch {
+    // Ignore environments without Event support.
   }
 }
 

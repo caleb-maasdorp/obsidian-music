@@ -19,7 +19,9 @@ import { useStore } from './store';
 import { TrackContextMenu } from './components/TrackContextMenu';
 import type { ViewId } from './types';
 import { cx } from './utils/format';
+import { startAutoSyncScheduler, syncProvider } from './utils/librarySync';
 import { isPrivacyLockEnabled, PRIVACY_LOCK_EVENT } from './utils/privacyLock';
+import { completePendingAuth } from './utils/streamingAccounts';
 
 function ActiveView({ view }: { view: ViewId }) {
   switch (view) {
@@ -52,6 +54,21 @@ export function App() {
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', theme);
   }, [theme]);
+
+  // Finish Spotify / Last.fm OAuth redirects and keep connected accounts syncing.
+  useEffect(() => {
+    void completePendingAuth().then((result) => {
+      if (!result) return;
+      const notify = useStore.getState().notify;
+      notify(result.message, result.ok ? 'success' : 'error');
+      if (result.ok && result.provider) {
+        void syncProvider(result.provider, { manual: true }).catch(() => {
+          // syncProvider already reports failures through a toast.
+        });
+      }
+    });
+    return startAutoSyncScheduler();
+  }, []);
 
   // Optional passcode lock: re-lock when returning from background or on demand.
   useEffect(() => {

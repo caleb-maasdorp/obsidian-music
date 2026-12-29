@@ -2833,7 +2833,7 @@ function mergeTasteRecords(base: Record<string, unknown>, incoming: Record<strin
       const baseList = Array.isArray(out[key]) ? (out[key] as unknown[]) : [];
       const nextList = Array.isArray(value) ? value : [];
       out[key] = uniqueTextList([...baseList, ...nextList], 200);
-    } else if (key === 'spotifyEntries') {
+    } else if (key === 'spotifyEntries' || key === 'lastfmEntries') {
       const merged: unknown[] = [];
       const seen = new Set<string>();
       for (const list of [out[key], value]) {
